@@ -75,7 +75,7 @@ function Personnels() {
                       <option value="gestionnaire">Gestionnaire</option>
                     </select>
                   </td>
-                  <td className="px-3 py-2">{u.totp_enabled ? "Activée" : "À activer"}</td>
+                  <td className="px-3 py-2">{u.totp_enabled ? "Activée" : data.settings.mfa_required ? "À activer" : "—"}</td>
                   <td className="px-3 py-2 tabular-nums">{charge}</td>
                   <td className="px-3 py-2">
                     {u.id !== me?.user?.id && (
@@ -161,6 +161,7 @@ function Parametres() {
   const [classes, setClasses] = useState(s.classes.join("\n"));
   const [salles, setSalles] = useState(s.salles.join("\n"));
   const [years, setYears] = useState(String(s.retention_years));
+  const [mfa, setMfa] = useState(s.mfa_required);
   const [msg, setMsg] = useState<string | null>(null);
   return (
     <form
@@ -173,6 +174,7 @@ function Parametres() {
             classes: classes.split(/[\n,;]/),
             salles: salles.split(/[\n,;]/),
             retention_years: Number(years),
+            mfa_required: mfa,
           });
           await reload();
           setMsg("Paramètres enregistrés.");
@@ -200,6 +202,13 @@ function Parametres() {
         <input className="input !w-24" type="number" min={1} max={20} value={years} onChange={(e) => setYears(e.target.value)} />
         <p className="mt-1 text-xs text-slate-500">S’applique aux dossiers clôturés à partir de maintenant.</p>
       </div>
+      <label className="flex items-start gap-2 text-sm">
+        <input type="checkbox" className="mt-1" checked={mfa} onChange={(e) => setMfa(e.target.checked)} />
+        <span>
+          Exiger la double authentification (code à 6 chiffres sur téléphone) pour tous les personnels.
+          <span className="block text-xs text-slate-500">Désactivée par défaut : les données restent chiffrées par la phrase secrète d’équipe.</span>
+        </span>
+      </label>
       <div className="flex items-center gap-3">
         <button className="btn-primary">Enregistrer</button>
         {msg && <span className="text-sm text-slate-600">{msg}</span>}

@@ -31,7 +31,7 @@ class HttpError extends Error {
 }
 
 type Body = Record<string, unknown> & { action?: string };
-type Ctx = { req: NextRequest; body: Body; res: NextResponse | null; user: SessionUser | null; ip: string };
+type Ctx = { req: NextRequest; body: Body; res: NextResponse | null; user: SessionUser | null; ip: string; mfaRequired: boolean };
 
 const str = (v: unknown, max = 200): string => {
   if (typeof v !== "string") throw new HttpError(400, "Champ invalide.");
@@ -83,6 +83,7 @@ async function getSettings(): Promise<Settings> {
     salles: (m.salles as string[]) ?? [],
     retention_years: (m.retention_years as number) ?? 6,
     crypto: (m.crypto as Settings["crypto"]) ?? null,
+    mfa_required: (m.mfa_required as boolean) ?? false,
   };
 }
 
@@ -101,7 +102,9 @@ function anneeScolaire(d = new Date()): string {
 function requireUser(ctx: Ctx): SessionUser {
   const u = ctx.user;
   if (!u) throw new HttpError(401, "Non connecté.");
-  if (u.must_change || !u.totp_enabled || !u.mfa_ok) throw new HttpError(403, "Authentification incomplète.");
+  // Double authentification : exigée si le gestionnaire l'a rendue obligatoire, ou si le personnel l'a activée.
+  const mfaPending = u.totp_enabled ? !u.mfa_ok : ctx.mfaRequired;
+  if (u.must_change || mfaPending) throw new HttpError(403, "Authentification incomplète.");
   return u;
 }
 function requireGestionnaire(ctx: Ctx): SessionUser {
@@ -128,6 +131,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     const u = ctx.user;
     return {
       needsSetup,
+      mfaRequired: ctx.mfaRequired,
       user: u
         ? { id: u.id, nom: u.nom, email: u.email, role: u.role, must_change: u.must_change, totp_enabled: u.totp_enabled, mfa_ok: u.mfa_ok }
         : null,
@@ -148,6 +152,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     await setSetting("crypto", { salt: crypto.salt, check: cipher(crypto.check) });
     await setSetting("etablissement", optStr(b.etablissement) ?? "COLLEGE JACQUES PREVERT - WINTZENHEIM");
     await setSetting("retention_years", 6);
+    await setSetting("mfa_required", false);
     await setSetting("classes", []);
     await setSetting("salles", []);
     ctx.user = { id: user!.id, nom: str(b.nom) } as SessionUser;
@@ -193,7 +198,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
   async changePassword(ctx) {
     const u = ctx.user;
     if (!u) throw new HttpError(401, "Non connecté.");
-    if (!u.must_change && !u.mfa_ok) throw new HttpError(403, "Authentification incomplète.");
+    if (!u.must_change) requireUser(ctx);
     const pb = passwordProblem(ctx.body.newPassword);
     if (pb) throw new HttpError(400, pb);
     const row = await q1<{ pass_hash: string }>(`select pass_hash from users where id = $1`, [u.id]);
@@ -467,6 +472,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     if (classes) await setSetting("classes", classes);
     const salles = list(b.salles);
     if (salles) await setSetting("salles", salles);
+    if (b.mfa_required !== undefined) await setSetting("mfa_required", !!b.mfa_required);
     if (b.retention_years !== undefined) {
       const n = Number(b.retention_years);
       if (!Number.isInteger(n) || n < 1 || n > 20) throw new HttpError(400, "Durée de conservation invalide.");
@@ -497,7 +503,8 @@ export async function POST(req: NextRequest) {
   if (!handler) return NextResponse.json({ error: "Action inconnue." }, { status: 400 });
   const ip = (req.headers.get("x-forwarded-for") ?? "").split(",")[0].trim() || "local";
   try {
-    const ctx: Ctx = { req, body, res: null, user: await getSession(req), ip };
+    const mfa = await q1<{ value: boolean }>(`select value from settings where key = 'mfa_required'`);
+    const ctx: Ctx = { req, body, res: null, user: await getSession(req), ip, mfaRequired: mfa?.value === true };
     const result = await handler(ctx);
     if (ctx.res) return ctx.res;
     return NextResponse.json(result ?? { ok: true }, { headers: { "Cache-Control": "no-store" } });

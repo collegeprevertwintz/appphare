@@ -85,10 +85,12 @@ export type Settings = {
   salles: string[];
   retention_years: number;
   crypto: { salt: string; check: string } | null;
+  mfa_required: boolean;
 };
 
 export type Me = {
   needsSetup: boolean;
+  mfaRequired: boolean;
   user: null | {
     id: string;
     nom: string;

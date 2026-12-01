@@ -357,8 +357,8 @@ export default function Gate({ children }: { children: React.ReactNode }) {
   const u = me.user;
   if (!u) return <LoginScreen />;
   if (u.must_change) return <ChangePasswordScreen />;
-  if (!u.totp_enabled) return <MfaEnrollScreen />;
-  if (!u.mfa_ok) return <MfaVerifyScreen />;
+  if (!u.totp_enabled && me.mfaRequired) return <MfaEnrollScreen />;
+  if (u.totp_enabled && !u.mfa_ok) return <MfaVerifyScreen />;
   if (!key) return <UnlockScreen />;
   return <Shell>{children}</Shell>;
 }

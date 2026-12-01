@@ -12,7 +12,8 @@ conservation limitée à 6 ans après clôture.
   comptes des personnels et journal d’audit.
 - **Phrase secrète d’équipe** : définie à l’installation, jamais envoyée au serveur. **Si elle est perdue, les données
   sont illisibles.** L’écrire sur papier et la ranger au coffre de l’établissement.
-- **Comptes** : mot de passe (scrypt) + double authentification obligatoire (application TOTP).
+- **Comptes** : mot de passe (scrypt). Double authentification (application TOTP) facultative : désactivée par défaut,
+  le gestionnaire peut l’exiger pour tous dans Gestion → Paramètres.
   Blocage 15 minutes après 5 échecs. Session de 12 h, expirée après 60 min d’inactivité ; données verrouillées
   dans le navigateur après 30 min d’inactivité.
 - **Journal d’audit** : connexions, consultations, validations de fiches, impressions, changements de comptes, purges.
@@ -22,7 +23,8 @@ conservation limitée à 6 ans après clôture.
 ## Rôles
 
 - **Personnel pHARe** : agenda, dossiers, planification, saisie et impression des fiches.
-- **Gestionnaire** : en plus, comptes des personnels, paramètres (classes, salles, établissement, durée de conservation),
+- **Gestionnaire** : en plus, comptes des personnels, paramètres (classes, salles, établissement, durée de conservation,
+  double authentification),
   journal d’audit, conservation et purge, suppression de dossiers.
 
 ## Mise en ligne sur Vercel

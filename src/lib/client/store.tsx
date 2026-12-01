@@ -117,7 +117,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [key, refreshMe]);
 
-  const ready = !!me?.user && me.user.mfa_ok && !me.user.must_change && me.user.totp_enabled && !!key;
+  const u = me?.user;
+  const ready = !!u && !u.must_change && (u.totp_enabled ? u.mfa_ok : !me?.mfaRequired) && !!key;
   useEffect(() => {
     if (ready) void reload();
   }, [ready, reload]);
