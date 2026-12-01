@@ -1,0 +1,200 @@
+/* Reproduction de la mise en page des fiches .docx : A4, marges 2 cm, Helvetica 11 pt. */
+@page {
+  size: A4;
+  margin: 12.7mm 20mm 16mm 20mm;
+}
+
+.print-root {
+  background: #e5e7eb;
+  min-height: 100vh;
+  padding: 16px 0 48px;
+}
+
+.sheet {
+  font-family: Helvetica, "Helvetica Neue", Arial, sans-serif;
+  font-size: 11pt;
+  line-height: 1.35;
+  color: #000;
+  background: #fff;
+  width: 210mm;
+  min-height: 297mm;
+  margin: 0 auto 16px;
+  padding: 12.7mm 20mm 16mm;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+  position: relative;
+  box-sizing: border-box;
+}
+
+.sheet p {
+  margin: 0 0 7pt;
+}
+
+.ph-header {
+  position: relative;
+  height: 25mm;
+  margin-bottom: 5mm;
+}
+.ph-logo {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 21.6mm;
+  height: 18.1mm;
+  object-fit: contain;
+}
+.ph-box {
+  position: absolute;
+  left: 36mm;
+  top: 1.5mm;
+  width: 98mm;
+  min-height: 17.3mm;
+  border: 0.75pt solid #000;
+  text-align: center;
+  font-size: 10pt;
+  font-weight: bold;
+  padding: 1.5mm 2mm;
+  box-sizing: border-box;
+  line-height: 1.25;
+}
+.ph-conf {
+  color: #ee220c;
+  font-style: italic;
+  background: #d3d3d3;
+}
+
+.ph-line {
+  display: flex;
+  align-items: baseline;
+  gap: 4pt;
+  margin: 0 0 7pt;
+}
+.ph-line .lbl {
+  white-space: nowrap;
+}
+.ph-fill {
+  flex: 1;
+  border-bottom: 0.75pt solid #000;
+  min-height: 13pt;
+  padding: 0 3pt;
+}
+.ph-fill.w-short {
+  flex: 0 0 38mm;
+}
+
+.ph-ruled {
+  background-image: linear-gradient(to bottom, transparent calc(16pt - 0.75pt), #000 calc(16pt - 0.75pt), #000 16pt);
+  background-size: 100% 16pt;
+  line-height: 16pt;
+  white-space: pre-wrap;
+  word-break: break-word;
+  padding: 0 3pt;
+  margin-bottom: 8pt;
+  -webkit-print-color-adjust: exact;
+  print-color-adjust: exact;
+}
+
+.ph-scale {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin: 3pt 0 10pt;
+  font-size: 9pt;
+  line-height: 1.2;
+}
+.ph-scale td {
+  border: 0.75pt solid #000;
+  text-align: center;
+  vertical-align: top;
+  padding: 2pt 3pt;
+}
+.ph-scale td.num-only {
+  font-size: 10pt;
+  padding: 3pt;
+}
+.ph-scale td.on {
+  background: #d9d9d9;
+}
+.ph-scale .n {
+  font-weight: bold;
+  display: inline-block;
+  min-width: 14pt;
+}
+.ph-scale td.on .n {
+  border: 1.5pt solid #000;
+  border-radius: 50%;
+  padding: 0 3pt;
+}
+
+.ph-box-check {
+  font-family: "Segoe UI Symbol", "DejaVu Sans", Arial, sans-serif;
+  font-size: 11pt;
+}
+
+.ph-h {
+  font-weight: bold;
+}
+.ph-center {
+  text-align: center;
+}
+.ph-entretien {
+  margin-top: 10pt;
+}
+
+.ph-footer-screen {
+  position: absolute;
+  bottom: 7mm;
+  left: 0;
+  right: 0;
+  text-align: center;
+  font-size: 8pt;
+  letter-spacing: 0.08em;
+}
+
+.ph-garde h1 {
+  font-size: 16pt;
+  margin: 8mm 0 4mm;
+}
+.ph-garde table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 9.5pt;
+}
+.ph-garde th,
+.ph-garde td {
+  border: 0.75pt solid #000;
+  padding: 2pt 4pt;
+  text-align: left;
+  vertical-align: top;
+}
+
+@media print {
+  .print-root {
+    background: #fff;
+    padding: 0;
+  }
+  .sheet {
+    width: auto;
+    min-height: 0;
+    margin: 0;
+    padding: 0;
+    box-shadow: none;
+    break-after: page;
+  }
+  .sheet:last-child {
+    break-after: auto;
+  }
+  .ph-footer-screen {
+    display: none;
+  }
+  .ph-scale td.on {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .ph-conf {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .ph-avoid {
+    break-inside: avoid;
+  }
+}

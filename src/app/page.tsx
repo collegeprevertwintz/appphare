@@ -1,69 +1,98 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
+import Link from "next/link";
+import { useState } from "react";
+import { addDays, nomComplet, todayIso, useApp, useData, type Entretien } from "@/lib/client/store";
+import { EntretienLine, dossierLabel, useIndex } from "@/components/common";
+
+function Section({ title, items, empty }: { title: string; items: Entretien[]; empty: string }) {
   return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+    <section className="mb-6">
+      <h2 className="mb-2 text-sm font-semibold uppercase tracking-wide text-slate-500">
+        {title} <span className="text-slate-400">({items.length})</span>
+      </h2>
+      <div className="grid gap-2">
+        {items.length ? items.map((e) => <EntretienLine key={e.id} e={e} />) : <p className="text-sm text-slate-500">{empty}</p>}
+      </div>
+    </section>
+  );
+}
+
+export default function Accueil() {
+  const { me } = useApp();
+  const data = useData();
+  const idx = useIndex();
+  const [mine, setMine] = useState(true);
+  const today = todayIso();
+  const in7 = addDays(today, 7);
+  const uid = me?.user?.id;
+
+  const visible = data.entretiens.filter((e) => e.statut !== "annule" && (!mine || e.intervenant_id === uid));
+  const aVenir = visible.filter((e) => e.date && e.date >= today && e.date <= in7).sort((a, b) => `${a.date}${a.heure}`.localeCompare(`${b.date}${b.heure}`));
+  const aSaisir = visible.filter((e) => e.date && e.date <= today && e.fiche_statut !== "validee" && e.statut !== "a_reporter");
+  const aReporter = visible.filter((e) => e.statut === "a_reporter");
+  const aPlanifier = visible.filter((e) => !e.date && e.statut === "a_faire");
+
+  // Alertes : dossiers en cours sans entretien depuis 15 jours, inquiétude 4 ou 5.
+  const enCours = data.dossiers.filter((d) => d.statut === "en_cours");
+  const limite = addDays(today, -15);
+  const sansSuivi = enCours.filter((d) => {
+    const ents = data.entretiens.filter((e) => e.dossier_id === d.id && e.statut !== "annule");
+    const futur = ents.some((e) => e.date && e.date >= today);
+    const dernier = ents.map((e) => e.date).filter(Boolean).sort().pop();
+    return !futur && (!dernier || dernier < limite) && d.opened_at < limite;
+  });
+  const inquietude = data.entretiens.filter((e) => {
+    const v = Number(e.f?.inquietude);
+    const d = idx.dossiers.get(e.dossier_id);
+    return v >= 4 && d?.statut === "en_cours";
+  });
+
+  return (
+    <div>
+      <div className="mb-6 flex flex-wrap items-center gap-3">
+        <h1 className="text-2xl font-semibold">Bonjour {me?.user?.nom}</h1>
+        <div className="ml-auto flex rounded-lg bg-white p-1 ring-1 ring-slate-200">
+          <button className={`rounded-md px-3 py-1 text-sm ${mine ? "bg-indigo-700 text-white" : ""}`} onClick={() => setMine(true)}>
+            Mes entretiens
+          </button>
+          <button className={`rounded-md px-3 py-1 text-sm ${!mine ? "bg-indigo-700 text-white" : ""}`} onClick={() => setMine(false)}>
+            Toute l’équipe
+          </button>
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
-            />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            Documentation
-          </a>
-        </div>
-      </main>
+        <Link href="/dossiers?nouveau=1" className="btn-primary">
+          + Nouveau dossier
+        </Link>
+      </div>
+
+      {(sansSuivi.length > 0 || inquietude.length > 0) && (
+        <section className="mb-6 rounded-xl border border-orange-200 bg-orange-50 p-4">
+          <h2 className="mb-2 text-sm font-semibold text-orange-900">À surveiller</h2>
+          <ul className="grid gap-1 text-sm text-orange-900">
+            {inquietude.map((e) => (
+              <li key={e.id}>
+                <Link className="underline" href={`/dossiers/${e.dossier_id}`}>
+                  {dossierLabel(idx.dossiers.get(e.dossier_id))} · {nomComplet(idx.participants.get(e.participant_id))}
+                </Link>{" "}
+                : inquiétude cotée {String(e.f.inquietude)} / 5
+              </li>
+            ))}
+            {sansSuivi.map((d) => (
+              <li key={d.id}>
+                <Link className="underline" href={`/dossiers/${d.id}`}>
+                  {dossierLabel(d)} · {nomComplet(idx.cibleOf.get(d.id))}
+                </Link>{" "}
+                : aucun entretien depuis plus de 15 jours et rien de prévu
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+
+      <Section title="Les 7 prochains jours" items={aVenir} empty="Aucun entretien prévu." />
+      <Section title="Fiches à saisir ou à valider" items={aSaisir} empty="Tout est à jour." />
+      <Section title="À reporter" items={aReporter} empty="Aucun." />
+      <Section title="À planifier (sans date)" items={aPlanifier} empty="Aucun." />
     </div>
   );
 }
