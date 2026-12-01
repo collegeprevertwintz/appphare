@@ -1,12 +1,13 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { deriveKey, makeCheck, newSalt, storeKey, verifyCheck } from "@/lib/client/crypto";
+import { accesDuRole, authHash, keyMaterialFor, newTeamKey, openTeamKey, storeKey } from "@/lib/client/crypto";
+
+const GESTIONNAIRE = "Gestionnaire pHARe";
 import { useApp } from "@/lib/client/store";
-import type { Settings } from "@/lib/types";
 
 function Screen({ title, children, wide }: { title: string; children: React.ReactNode; wide?: boolean }) {
   return (
@@ -51,26 +52,31 @@ function useSubmit() {
 function SetupScreen() {
   const { refreshMe, setKey } = useApp();
   const { busy, err, run, setErr } = useSubmit();
-  const [f, setF] = useState({ nom: "", email: "", password: "", password2: "", etablissement: "COLLEGE JACQUES PREVERT - WINTZENHEIM", phrase: "", phrase2: "" });
+  const [f, setF] = useState({ g1: "", g2: "", p1: "", p2: "", etablissement: "COLLEGE JACQUES PREVERT - WINTZENHEIM" });
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF({ ...f, [k]: e.target.value });
   return (
     <Screen title="Première installation" wide>
       <p className="mb-4 text-sm text-slate-600">
-        Créez le compte gestionnaire et la phrase secrète d’équipe. La phrase secrète chiffre toutes les données : elle ne
-        quitte jamais votre navigateur et personne ne peut la récupérer si elle est perdue. Notez-la sur papier et rangez-la au coffre.
+        Choisissez deux mots de passe. Celui du compte <b>{GESTIONNAIRE}</b> donne accès à la gestion (personnels,
+        paramètres, impressions). Le mot de passe commun sert à tous les personnels pHARe, qui choisissent ensuite leur nom
+        dans une liste. Les données sont chiffrées dans le navigateur : sans l’un de ces mots de passe, personne, pas même
+        l’hébergeur, ne peut les lire. Notez-les en lieu sûr.
       </p>
       <form
-        className="grid gap-3"
+        className="grid gap-4"
         onSubmit={(e) => {
           e.preventDefault();
-          if (f.password !== f.password2) return setErr("Les deux mots de passe ne correspondent pas.");
-          if (f.phrase.length < 12) return setErr("La phrase secrète doit faire au moins 12 caractères.");
-          if (f.phrase !== f.phrase2) return setErr("Les deux phrases secrètes ne correspondent pas.");
+          if (f.g1.length < 10 || f.p1.length < 8)
+            return setErr("Mot de passe gestionnaire : 10 caractères minimum. Mot de passe commun : 8 caractères minimum.");
+          if (f.g1 !== f.g2 || f.p1 !== f.p2) return setErr("Les confirmations ne correspondent pas.");
+          if (f.g1 === f.p1) return setErr("Les deux mots de passe doivent être différents.");
           void run(async () => {
-            const salt = newSalt();
-            const key = await deriveKey(f.phrase, salt);
-            const check = await makeCheck(key);
-            await rpc("setup", { nom: f.nom, email: f.email, password: f.password, etablissement: f.etablissement, crypto: { salt, check } });
+            const key = await newTeamKey();
+            await rpc("setup", {
+              etablissement: f.etablissement,
+              gestionnaire: await keyMaterialFor("gestionnaire", f.g1, key),
+              personnels: await keyMaterialFor("personnels", f.p1, key),
+            });
             await storeKey(key);
             setKey(key);
             await refreshMe();
@@ -81,105 +87,109 @@ function SetupScreen() {
           <label className="label">Établissement (pied de page des fiches)</label>
           <input className="input" value={f.etablissement} onChange={set("etablissement")} required />
         </div>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className="label">Votre nom</label>
-            <input className="input" value={f.nom} onChange={set("nom")} required placeholder="Mme Dupont" />
-          </div>
-          <div>
-            <label className="label">E-mail</label>
-            <input className="input" type="email" value={f.email} onChange={set("email")} required />
-          </div>
+        <fieldset className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2">
+          <legend className="px-1 text-sm font-semibold">Mot de passe du compte « {GESTIONNAIRE} »</legend>
           <div>
             <label className="label">Mot de passe (10 caractères min.)</label>
-            <input className="input" type="password" value={f.password} onChange={set("password")} required autoComplete="new-password" />
+            <input className="input" type="password" value={f.g1} onChange={set("g1")} required autoComplete="new-password" />
           </div>
           <div>
             <label className="label">Confirmation</label>
-            <input className="input" type="password" value={f.password2} onChange={set("password2")} required autoComplete="new-password" />
+            <input className="input" type="password" value={f.g2} onChange={set("g2")} required autoComplete="new-password" />
+          </div>
+        </fieldset>
+        <fieldset className="grid gap-3 rounded-lg border border-slate-200 p-3 sm:grid-cols-2">
+          <legend className="px-1 text-sm font-semibold">Mot de passe commun des personnels</legend>
+          <div>
+            <label className="label">Mot de passe (8 caractères min.)</label>
+            <input className="input" type="password" value={f.p1} onChange={set("p1")} required autoComplete="new-password" />
           </div>
           <div>
-            <label className="label">Phrase secrète d’équipe (12 caractères min.)</label>
-            <input className="input" type="password" value={f.phrase} onChange={set("phrase")} required autoComplete="off" />
+            <label className="label">Confirmation</label>
+            <input className="input" type="password" value={f.p2} onChange={set("p2")} required autoComplete="new-password" />
           </div>
-          <div>
-            <label className="label">Confirmation de la phrase</label>
-            <input className="input" type="password" value={f.phrase2} onChange={set("phrase2")} required autoComplete="off" />
-          </div>
-        </div>
-        <button className="btn-primary mt-2" disabled={busy}>{busy ? "Création…" : "Créer et continuer"}</button>
+        </fieldset>
+        <button className="btn-primary" disabled={busy}>{busy ? "Création…" : "Enregistrer et continuer"}</button>
         <ErrorText msg={err} />
       </form>
     </Screen>
   );
 }
 
+const LAST_ACCOUNT = "phare_dernier_compte";
+
 function LoginScreen() {
-  const { refreshMe } = useApp();
+  const { me, refreshMe, setKey } = useApp();
+  const router = useRouter();
   const { busy, err, run } = useSubmit();
-  const [email, setEmail] = useState("");
+  const comptes = me?.comptes ?? [];
+  const [userId, setUserId] = useState(() => {
+    let last = "";
+    try {
+      last = localStorage.getItem(LAST_ACCOUNT) ?? "";
+    } catch {}
+    return comptes.some((c) => c.id === last) ? last : "";
+  });
   const [password, setPassword] = useState("");
+  const compte = comptes.find((c) => c.id === userId);
+  const gest = comptes.filter((c) => c.role === "gestionnaire");
+  const pers = comptes.filter((c) => c.role !== "gestionnaire");
   return (
     <Screen title="Connexion">
       <form
         className="grid gap-3"
         onSubmit={(e) => {
           e.preventDefault();
+          if (!compte) return;
           void run(async () => {
-            await rpc("login", { email, password });
+            const acces = accesDuRole(compte.role);
+            const r = await rpc<{ kdf_salt?: string; wrapped_key?: string }>("login", {
+              user_id: compte.id,
+              auth: await authHash(acces, password),
+            });
+            if (r.kdf_salt && r.wrapped_key) {
+              const key = await openTeamKey(password, r.kdf_salt, r.wrapped_key);
+              await storeKey(key);
+              setKey(key);
+            }
+            try {
+              localStorage.setItem(LAST_ACCOUNT, compte.id);
+            } catch {}
+            // Chaque connexion démarre sur l'accueil (la page précédente pouvait être réservée au gestionnaire).
+            router.replace("/");
             await refreshMe();
           });
         }}
       >
         <div>
-          <label className="label">E-mail</label>
-          <input className="input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} required autoComplete="username" autoFocus />
+          <label className="label" htmlFor="compte">Qui êtes-vous ?</label>
+          <select id="compte" className="input" value={userId} onChange={(e) => setUserId(e.target.value)} required autoFocus={!userId}>
+            <option value="">Choisir dans la liste…</option>
+            {pers.length > 0 && (
+              <optgroup label="Personnels pHARe">
+                {pers.map((c) => (
+                  <option key={c.id} value={c.id}>{c.nom}</option>
+                ))}
+              </optgroup>
+            )}
+            <optgroup label="Gestion">
+              {gest.map((c) => (
+                <option key={c.id} value={c.id}>{c.nom}</option>
+              ))}
+            </optgroup>
+          </select>
         </div>
         <div>
-          <label className="label">Mot de passe</label>
-          <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" />
+          <label className="label" htmlFor="mdp">
+            {compte?.role === "gestionnaire" ? "Mot de passe gestionnaire" : "Mot de passe commun des personnels"}
+          </label>
+          <input id="mdp" className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoComplete="current-password" autoFocus={!!userId} />
         </div>
-        <button className="btn-primary mt-2" disabled={busy}>{busy ? "Connexion…" : "Se connecter"}</button>
+        <button className="btn-primary mt-2" disabled={busy || !compte}>{busy ? "Connexion…" : "Se connecter"}</button>
         <ErrorText msg={err} />
-        <p className="text-xs text-slate-500">Mot de passe oublié : demandez au gestionnaire pHARe de le réinitialiser.</p>
-      </form>
-    </Screen>
-  );
-}
-
-function ChangePasswordScreen() {
-  const { refreshMe, logout } = useApp();
-  const { busy, err, run, setErr } = useSubmit();
-  const [f, setF] = useState({ old: "", n1: "", n2: "" });
-  return (
-    <Screen title="Choisissez votre mot de passe">
-      <p className="mb-4 text-sm text-slate-600">Remplacez le mot de passe provisoire reçu du gestionnaire.</p>
-      <form
-        className="grid gap-3"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (f.n1 !== f.n2) return setErr("Les deux mots de passe ne correspondent pas.");
-          void run(async () => {
-            await rpc("changePassword", { oldPassword: f.old, newPassword: f.n1 });
-            await refreshMe();
-          });
-        }}
-      >
-        <div>
-          <label className="label">Mot de passe provisoire</label>
-          <input className="input" type="password" value={f.old} onChange={(e) => setF({ ...f, old: e.target.value })} required autoComplete="current-password" />
-        </div>
-        <div>
-          <label className="label">Nouveau mot de passe (10 caractères min.)</label>
-          <input className="input" type="password" value={f.n1} onChange={(e) => setF({ ...f, n1: e.target.value })} required autoComplete="new-password" />
-        </div>
-        <div>
-          <label className="label">Confirmation</label>
-          <input className="input" type="password" value={f.n2} onChange={(e) => setF({ ...f, n2: e.target.value })} required autoComplete="new-password" />
-        </div>
-        <button className="btn-primary mt-2" disabled={busy}>Enregistrer</button>
-        <button type="button" className="btn-secondary" onClick={() => void logout()}>Se déconnecter</button>
-        <ErrorText msg={err} />
+        {pers.length === 0 && (
+          <p className="text-xs text-slate-500">Aucun personnel pour l’instant : connectez-vous en gestionnaire pour les ajouter.</p>
+        )}
       </form>
     </Screen>
   );
@@ -262,30 +272,31 @@ function MfaVerifyScreen() {
 }
 
 function UnlockScreen() {
-  const { setKey, logout } = useApp();
+  const { setKey, logout, me } = useApp();
   const { busy, err, run } = useSubmit();
-  const [phrase, setPhrase] = useState("");
+  const [password, setPassword] = useState("");
   return (
-    <Screen title="Déverrouiller les données">
+    <Screen title="Session verrouillée">
       <form
         className="grid gap-3"
         onSubmit={(e) => {
           e.preventDefault();
           void run(async () => {
-            const { settings } = await rpc<{ settings: Settings }>("bootstrap");
-            if (!settings.crypto) throw new Error("Chiffrement non initialisé.");
-            const key = await deriveKey(phrase, settings.crypto.salt);
-            if (!(await verifyCheck(key, settings.crypto.check))) throw new Error("Phrase secrète incorrecte.");
+            const k = await rpc<{ kdf_salt: string | null; wrapped_key: string | null }>("myKey");
+            if (!k.kdf_salt || !k.wrapped_key) throw new Error("Accès non configuré : contactez le gestionnaire pHARe.");
+            const key = await openTeamKey(password, k.kdf_salt, k.wrapped_key);
             await storeKey(key);
             setKey(key);
             void rpc("auditLog", { event: "deverrouillage" }).catch(() => {});
           });
         }}
       >
-        <p className="text-sm text-slate-600">Saisissez la phrase secrète de l’équipe pHARe. Elle déchiffre les données dans votre navigateur uniquement.</p>
+        <p className="text-sm text-slate-600">
+          {me?.user?.nom}, saisissez {me?.user?.role === "gestionnaire" ? "le mot de passe gestionnaire" : "le mot de passe commun des personnels"} pour déchiffrer les données dans ce navigateur.
+        </p>
         <div>
-          <label className="label">Phrase secrète d’équipe</label>
-          <input className="input" type="password" value={phrase} onChange={(e) => setPhrase(e.target.value)} required autoFocus autoComplete="off" />
+          <label className="label">Mot de passe</label>
+          <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} required autoFocus autoComplete="current-password" />
         </div>
         <button className="btn-primary" disabled={busy}>{busy ? "Déchiffrement…" : "Déverrouiller"}</button>
         <button type="button" className="btn-secondary" onClick={() => void logout()}>Se déconnecter</button>
@@ -356,7 +367,6 @@ export default function Gate({ children }: { children: React.ReactNode }) {
   if (me.needsSetup) return <SetupScreen />;
   const u = me.user;
   if (!u) return <LoginScreen />;
-  if (u.must_change) return <ChangePasswordScreen />;
   if (!u.totp_enabled && me.mfaRequired) return <MfaEnrollScreen />;
   if (u.totp_enabled && !u.mfa_ok) return <MfaVerifyScreen />;
   if (!key) return <UnlockScreen />;

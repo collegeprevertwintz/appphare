@@ -28,8 +28,10 @@ export async function verifyPassword(pw: string, stored: string): Promise<boolea
   return got.length === expected.length && timingSafeEqual(got, expected);
 }
 
-export function passwordProblem(pw: unknown): string | null {
-  if (typeof pw !== "string" || pw.length < 10) return "Le mot de passe doit faire au moins 10 caractères.";
+// Le navigateur n'envoie jamais le mot de passe : il envoie une empreinte (SHA-256) servant à l'authentification.
+// Le mot de passe lui-même sert, dans le navigateur uniquement, à ouvrir la clé de chiffrement.
+export function authProblem(auth: unknown): string | null {
+  if (typeof auth !== "string" || !/^[0-9a-f]{64}$/.test(auth)) return "Identifiants invalides.";
   return null;
 }
 
@@ -50,7 +52,6 @@ export async function destroySession(token: string | undefined) {
 
 export type SessionUser = {
   id: string;
-  email: string;
   nom: string;
   role: "gestionnaire" | "personnel";
   must_change: boolean;
@@ -63,7 +64,7 @@ export async function getSession(req: NextRequest): Promise<SessionUser | null> 
   const token = req.cookies.get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const row = await q1<SessionUser>(
-    `select u.id, u.email, u.nom, u.role, u.must_change, u.totp_enabled, s.mfa_ok, s.id as session_id
+    `select u.id, u.nom, u.role, u.must_change, u.totp_enabled, s.mfa_ok, s.id as session_id
        from sessions s join users u on u.id = s.user_id
       where s.id = $1 and s.expires_at > now() and u.actif
         and s.last_seen > now() - interval '${IDLE_MINUTES} minutes'`,

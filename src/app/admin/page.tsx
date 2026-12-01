@@ -3,42 +3,45 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { rpc } from "@/lib/client/api";
+import { authHash, keyMaterialFor, storeKey } from "@/lib/client/crypto";
 import { frDate, nomComplet, useApp, useData } from "@/lib/client/store";
-import { Modal, dossierLabel, useIndex } from "@/components/common";
-
-function tempPassword(): string {
-  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
-  const a = crypto.getRandomValues(new Uint32Array(12));
-  return Array.from(a, (x) => chars[x % chars.length]).join("");
-}
+import { dossierLabel, useIndex } from "@/components/common";
 
 function Personnels() {
   const { me, reload } = useApp();
   const data = useData();
-  const [creer, setCreer] = useState(false);
-  const [f, setF] = useState({ nom: "", email: "", role: "personnel", password: tempPassword() });
+  const [nom, setNom] = useState("");
   const [info, setInfo] = useState<string | null>(null);
   const [err, setErr] = useState<string | null>(null);
 
-  const act = async (payload: Record<string, unknown>, okMsg?: string) => {
+  const call = async (action: string, payload: Record<string, unknown>, okMsg?: string) => {
     setErr(null);
+    setInfo(null);
     try {
-      await rpc("userUpdate", payload);
+      await rpc(action, payload);
       await reload();
       if (okMsg) setInfo(okMsg);
+      return true;
     } catch (x) {
       setErr((x as Error).message);
+      return false;
     }
   };
 
   return (
     <div>
-      <div className="mb-3 flex items-center gap-3">
-        <h2 className="text-lg font-semibold">Personnels pHARe</h2>
-        <button className="btn-primary ml-auto" onClick={() => { setF({ nom: "", email: "", role: "personnel", password: tempPassword() }); setCreer(true); }}>
-          + Ajouter un personnel
-        </button>
-      </div>
+      <h2 className="mb-3 text-lg font-semibold">Personnels pHARe</h2>
+      <form
+        className="mb-4 flex max-w-xl gap-2"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          const n = nom.trim();
+          if (n && (await call("userCreate", { nom: n }, `${n} ajouté(e) à la liste de connexion.`))) setNom("");
+        }}
+      >
+        <input className="input" value={nom} onChange={(e) => setNom(e.target.value)} placeholder="Nom affiché, ex. Mme Martin (CPE)" aria-label="Nom du personnel" />
+        <button className="btn-primary whitespace-nowrap">+ Ajouter</button>
+      </form>
       {info && <p className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{info}</p>}
       {err && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{err}</p>}
       <div className="overflow-x-auto rounded-xl border border-slate-200 bg-white">
@@ -46,7 +49,6 @@ function Personnels() {
           <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
             <tr>
               <th className="px-3 py-2">Nom</th>
-              <th className="px-3 py-2">E-mail</th>
               <th className="px-3 py-2">Rôle</th>
               <th className="px-3 py-2">Double auth.</th>
               <th className="px-3 py-2">Dossiers suivis</th>
@@ -60,40 +62,37 @@ function Personnels() {
                   .filter((p) => p.referent_id === u.id && data.dossiers.find((d) => d.id === p.dossier_id)?.statut === "en_cours")
                   .map((p) => p.dossier_id),
               ).size;
+              const self = u.id === me?.user?.id;
               return (
                 <tr key={u.id} className={`border-t border-slate-100 ${u.actif ? "" : "opacity-50"}`}>
-                  <td className="px-3 py-2 font-medium">{u.nom}</td>
-                  <td className="px-3 py-2">{u.email}</td>
-                  <td className="px-3 py-2">
-                    <select
-                      className="rounded-md border border-slate-200 px-2 py-1"
-                      value={u.role}
-                      disabled={u.id === me?.user?.id}
-                      onChange={(e) => void act({ id: u.id, role: e.target.value })}
-                    >
-                      <option value="personnel">Personnel pHARe</option>
-                      <option value="gestionnaire">Gestionnaire</option>
-                    </select>
+                  <td className="px-3 py-2 font-medium">
+                    {self ? (
+                      u.nom
+                    ) : (
+                      <input
+                        className="w-full rounded-md border border-transparent px-1 py-0.5 hover:border-slate-200 focus:border-indigo-400"
+                        defaultValue={u.nom}
+                        aria-label={`Nom de ${u.nom}`}
+                        onBlur={(e) => {
+                          const v = e.target.value.trim();
+                          if (v && v !== u.nom) void call("userUpdate", { id: u.id, nom: v });
+                        }}
+                      />
+                    )}
                   </td>
+                  <td className="px-3 py-2">{u.role === "gestionnaire" ? "Gestionnaire" : "Personnel pHARe"}</td>
                   <td className="px-3 py-2">{u.totp_enabled ? "Activée" : data.settings.mfa_required ? "À activer" : "—"}</td>
                   <td className="px-3 py-2 tabular-nums">{charge}</td>
                   <td className="px-3 py-2">
-                    {u.id !== me?.user?.id && (
+                    {!self && (
                       <div className="flex flex-wrap gap-1">
-                        <button
-                          className="btn-secondary !px-2 !py-1 text-xs"
-                          onClick={() => {
-                            const pw = tempPassword();
-                            void act({ id: u.id, password: pw }, `Nouveau mot de passe provisoire pour ${u.nom} : ${pw} (à transmettre de vive voix).`);
-                          }}
-                        >
-                          Réinit. mot de passe
-                        </button>
-                        <button className="btn-secondary !px-2 !py-1 text-xs" onClick={() => void act({ id: u.id, resetMfa: true }, `Double authentification réinitialisée pour ${u.nom}.`)}>
-                          Réinit. double auth.
-                        </button>
-                        <button className="btn-secondary !px-2 !py-1 text-xs" onClick={() => void act({ id: u.id, actif: !u.actif })}>
-                          {u.actif ? "Désactiver" : "Réactiver"}
+                        {u.totp_enabled && (
+                          <button className="btn-secondary !px-2 !py-1 text-xs" onClick={() => void call("userUpdate", { id: u.id, resetMfa: true }, `Double authentification réinitialisée pour ${u.nom}.`)}>
+                            Réinit. double auth.
+                          </button>
+                        )}
+                        <button className="btn-secondary !px-2 !py-1 text-xs" onClick={() => void call("userUpdate", { id: u.id, actif: !u.actif })}>
+                          {u.actif ? "Retirer de la liste" : "Remettre dans la liste"}
                         </button>
                       </div>
                     )}
@@ -105,50 +104,93 @@ function Personnels() {
         </table>
       </div>
       <p className="mt-3 text-sm text-slate-500">
-        Chaque nouveau personnel se connecte avec le mot de passe provisoire, en choisit un nouveau, active la double authentification, puis saisit la
-        phrase secrète d’équipe que vous lui communiquez de vive voix.
+        Les personnels se connectent en choisissant leur nom dans la liste, avec le mot de passe commun (onglet « Mots de passe »).
+        Le nom choisi sert au suivi : référent, intervenant, journal d’audit. Un personnel retiré n’apparaît plus à la connexion,
+        mais son nom reste dans les dossiers.
       </p>
-      {creer && (
-        <Modal title="Ajouter un personnel" onClose={() => setCreer(false)}>
-          <form
-            className="grid gap-3"
-            onSubmit={async (e) => {
-              e.preventDefault();
-              setErr(null);
-              try {
-                await rpc("userCreate", f);
-                await reload();
-                setInfo(`Compte créé pour ${f.nom} (${f.email}). Mot de passe provisoire : ${f.password} (à transmettre de vive voix).`);
-                setCreer(false);
-              } catch (x) {
-                setErr((x as Error).message);
-                setCreer(false);
-              }
-            }}
-          >
-            <div>
-              <label className="label">Nom affiché</label>
-              <input className="input" value={f.nom} onChange={(e) => setF({ ...f, nom: e.target.value })} required placeholder="Mme Martin" autoFocus />
-            </div>
-            <div>
-              <label className="label">E-mail</label>
-              <input className="input" type="email" value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} required />
-            </div>
-            <div>
-              <label className="label">Rôle</label>
-              <select className="input" value={f.role} onChange={(e) => setF({ ...f, role: e.target.value })}>
-                <option value="personnel">Personnel pHARe</option>
-                <option value="gestionnaire">Gestionnaire</option>
-              </select>
-            </div>
-            <div>
-              <label className="label">Mot de passe provisoire</label>
-              <input className="input font-mono" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} required />
-            </div>
-            <button className="btn-primary">Créer le compte</button>
-          </form>
-        </Modal>
-      )}
+    </div>
+  );
+}
+
+function MotsDePasse() {
+  const { key, setKey } = useApp();
+  const [p, setP] = useState({ n1: "", n2: "" });
+  const [g, setG] = useState({ old: "", n1: "", n2: "" });
+  const [msgP, setMsgP] = useState<string | null>(null);
+  const [msgG, setMsgG] = useState<string | null>(null);
+  return (
+    <div className="grid max-w-2xl gap-6">
+      <form
+        className="card grid gap-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (p.n1.length < 8) return setMsgP("8 caractères minimum.");
+          if (p.n1 !== p.n2) return setMsgP("La confirmation ne correspond pas.");
+          try {
+            await rpc("personnelsPassword", await keyMaterialFor("personnels", p.n1, key!));
+            setP({ n1: "", n2: "" });
+            setMsgP("Mot de passe commun modifié. Les personnels connectés devront se reconnecter avec le nouveau.");
+          } catch (x) {
+            setMsgP((x as Error).message);
+          }
+        }}
+      >
+        <h2 className="font-semibold">Mot de passe commun des personnels</h2>
+        <p className="text-sm text-slate-600">
+          À changer en cas de départ d’un personnel ou de doute. Les données restent lisibles : seule la clé d’accès est rechiffrée.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="label">Nouveau mot de passe commun</label>
+            <input className="input" type="password" value={p.n1} onChange={(e) => setP({ ...p, n1: e.target.value })} required autoComplete="new-password" />
+          </div>
+          <div>
+            <label className="label">Confirmation</label>
+            <input className="input" type="password" value={p.n2} onChange={(e) => setP({ ...p, n2: e.target.value })} required autoComplete="new-password" />
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <button className="btn-primary">Changer le mot de passe commun</button>
+          {msgP && <span className="text-sm text-slate-600">{msgP}</span>}
+        </div>
+      </form>
+      <form
+        className="card grid gap-3"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (g.n1.length < 10) return setMsgG("10 caractères minimum.");
+          if (g.n1 !== g.n2) return setMsgG("La confirmation ne correspond pas.");
+          try {
+            await rpc("changePassword", { oldAuth: await authHash("gestionnaire", g.old), ...(await keyMaterialFor("gestionnaire", g.n1, key!)) });
+            await storeKey(key!);
+            setKey(key);
+            setG({ old: "", n1: "", n2: "" });
+            setMsgG("Mot de passe gestionnaire modifié.");
+          } catch (x) {
+            setMsgG((x as Error).message);
+          }
+        }}
+      >
+        <h2 className="font-semibold">Mot de passe du compte « Gestionnaire pHARe »</h2>
+        <div>
+          <label className="label">Mot de passe actuel</label>
+          <input className="input" type="password" value={g.old} onChange={(e) => setG({ ...g, old: e.target.value })} required autoComplete="current-password" />
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="label">Nouveau mot de passe (10 caractères min.)</label>
+            <input className="input" type="password" value={g.n1} onChange={(e) => setG({ ...g, n1: e.target.value })} required autoComplete="new-password" />
+          </div>
+          <div>
+            <label className="label">Confirmation</label>
+            <input className="input" type="password" value={g.n2} onChange={(e) => setG({ ...g, n2: e.target.value })} required autoComplete="new-password" />
+          </div>
+        </div>
+        <div className="flex items-center gap-3">
+          <button className="btn-primary">Changer le mot de passe gestionnaire</button>
+          {msgG && <span className="text-sm text-slate-600">{msgG}</span>}
+        </div>
+      </form>
     </div>
   );
 }
@@ -206,7 +248,7 @@ function Parametres() {
         <input type="checkbox" className="mt-1" checked={mfa} onChange={(e) => setMfa(e.target.checked)} />
         <span>
           Exiger la double authentification (code à 6 chiffres sur téléphone) pour tous les personnels.
-          <span className="block text-xs text-slate-500">Désactivée par défaut : les données restent chiffrées par la phrase secrète d’équipe.</span>
+          <span className="block text-xs text-slate-500">Désactivée par défaut : les données restent chiffrées, et seuls les mots de passe permettent de les lire.</span>
         </span>
       </label>
       <div className="flex items-center gap-3">
@@ -311,6 +353,7 @@ function Journal() {
 
 const TABS = [
   { id: "personnels", label: "Personnels" },
+  { id: "motsdepasse", label: "Mots de passe" },
   { id: "parametres", label: "Paramètres" },
   { id: "conservation", label: "Conservation" },
   { id: "journal", label: "Journal d’audit" },
@@ -335,6 +378,7 @@ export default function Admin() {
         ))}
       </div>
       {tab === "personnels" && <Personnels />}
+      {tab === "motsdepasse" && <MotsDePasse />}
       {tab === "parametres" && <Parametres />}
       {tab === "conservation" && <Conservation />}
       {tab === "journal" && <Journal />}

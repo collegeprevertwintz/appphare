@@ -8,7 +8,7 @@ import {
   destroySession,
   getSession,
   hashPassword,
-  passwordProblem,
+  authProblem,
   verifyPassword,
   type SessionUser,
 } from "@/lib/server/auth";
@@ -44,6 +44,15 @@ const cipher = (v: unknown): string => {
   return v;
 };
 const optCipher = (v: unknown): string | null => (v === null || v === undefined ? null : cipher(v));
+const salt = (v: unknown): string => {
+  if (typeof v !== "string" || !/^[A-Za-z0-9+/=]{16,64}$/.test(v)) throw new HttpError(400, "Paramètre de chiffrement invalide.");
+  return v;
+};
+function keyMaterial(b: Body) {
+  const pb = authProblem(b.auth);
+  if (pb) throw new HttpError(400, pb);
+  return { auth: b.auth as string, kdf_salt: salt(b.kdf_salt), wrapped_key: cipher(b.wrapped_key) };
+}
 const oneOf = <T extends string>(v: unknown, list: { value: T }[]): T => {
   if (typeof v !== "string" || !list.some((x) => x.value === v)) throw new HttpError(400, "Valeur invalide.");
   return v as T;
@@ -82,7 +91,6 @@ async function getSettings(): Promise<Settings> {
     classes: (m.classes as string[]) ?? [],
     salles: (m.salles as string[]) ?? [],
     retention_years: (m.retention_years as number) ?? 6,
-    crypto: (m.crypto as Settings["crypto"]) ?? null,
     mfa_required: (m.mfa_required as boolean) ?? false,
   };
 }
@@ -118,9 +126,25 @@ async function userCount(): Promise<number> {
   return Number(r?.n ?? 0);
 }
 
+const GESTIONNAIRE_NOM = "Gestionnaire pHARe";
+type Acces = { pass_hash: string; kdf_salt: string; wrapped_key: string };
+
+/** Accès commun des personnels : empreinte du mot de passe commun et clé d'équipe chiffrée par ce mot de passe. */
+async function accesPersonnels(): Promise<Acces | null> {
+  const r = await q1<{ value: Acces }>(`select value from settings where key = 'acces_personnels'`);
+  return r?.value ?? null;
+}
+/** Accès propre à un compte (le gestionnaire), ou accès commun pour un personnel. */
+async function accesDe(userId: string): Promise<Acces | null> {
+  const u = await q1<Acces & { role: string }>(`select role, pass_hash, kdf_salt, wrapped_key from users where id = $1`, [userId]);
+  if (!u) return null;
+  return u.role === "gestionnaire" ? u : accesPersonnels();
+}
+
 async function login(ctx: Ctx, userId: string) {
   const token = await createSession(userId);
-  ctx.res = NextResponse.json({ ok: true });
+  const k = await accesDe(userId);
+  ctx.res = NextResponse.json({ ok: true, kdf_salt: k?.kdf_salt, wrapped_key: k?.wrapped_key });
   ctx.res.cookies.set(SESSION_COOKIE, token, cookieOptions());
 }
 
@@ -129,11 +153,16 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
   async me(ctx) {
     const needsSetup = (await userCount()) === 0;
     const u = ctx.user;
+    const comptes =
+      !u && !needsSetup
+        ? await q(`select id, nom, role from users where actif order by (role = 'gestionnaire') desc, nom`)
+        : undefined;
     return {
       needsSetup,
       mfaRequired: ctx.mfaRequired,
+      comptes,
       user: u
-        ? { id: u.id, nom: u.nom, email: u.email, role: u.role, must_change: u.must_change, totp_enabled: u.totp_enabled, mfa_ok: u.mfa_ok }
+        ? { id: u.id, nom: u.nom, role: u.role, must_change: u.must_change, totp_enabled: u.totp_enabled, mfa_ok: u.mfa_ok }
         : null,
     };
   },
@@ -141,35 +170,40 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
   async setup(ctx) {
     if ((await userCount()) > 0) throw new HttpError(409, "L'application est déjà initialisée.");
     const b = ctx.body;
-    const pb = passwordProblem(b.password);
-    if (pb) throw new HttpError(400, pb);
-    const crypto = b.crypto as { salt?: unknown; check?: unknown };
-    if (!crypto || typeof crypto.salt !== "string") throw new HttpError(400, "Paramètres de chiffrement manquants.");
+    const g = keyMaterial((b.gestionnaire ?? {}) as Body);
+    const p = keyMaterial((b.personnels ?? {}) as Body);
     const user = await q1<{ id: string }>(
-      `insert into users (email, nom, role, pass_hash, must_change) values (lower($1), $2, 'gestionnaire', $3, false) returning id`,
-      [str(b.email), str(b.nom), await hashPassword(b.password as string)],
+      `insert into users (nom, role, pass_hash, must_change, kdf_salt, wrapped_key)
+       values ($1, 'gestionnaire', $2, false, $3, $4) returning id`,
+      [GESTIONNAIRE_NOM, await hashPassword(g.auth), g.kdf_salt, g.wrapped_key],
     );
-    await setSetting("crypto", { salt: crypto.salt, check: cipher(crypto.check) });
+    await setSetting("acces_personnels", { pass_hash: await hashPassword(p.auth), kdf_salt: p.kdf_salt, wrapped_key: p.wrapped_key });
     await setSetting("etablissement", optStr(b.etablissement) ?? "COLLEGE JACQUES PREVERT - WINTZENHEIM");
     await setSetting("retention_years", 6);
     await setSetting("mfa_required", false);
     await setSetting("classes", []);
     await setSetting("salles", []);
-    ctx.user = { id: user!.id, nom: str(b.nom) } as SessionUser;
+    ctx.user = { id: user!.id, nom: GESTIONNAIRE_NOM } as SessionUser;
     await audit(ctx, "initialisation");
     await login(ctx, user!.id);
     return { ok: true };
   },
 
   async login(ctx) {
-    const email = str(ctx.body.email).toLowerCase();
-    const pw = typeof ctx.body.password === "string" ? ctx.body.password : "";
-    const u = await q1<{ id: string; nom: string; pass_hash: string; actif: boolean; locked: boolean }>(
-      `select id, nom, pass_hash, actif, (locked_until is not null and locked_until > now()) as locked from users where email = $1`,
-      [email],
+    const id = uuid(ctx.body.user_id);
+    const pw = typeof ctx.body.auth === "string" ? ctx.body.auth : "";
+    // Limite globale : le mot de passe des personnels est commun, on freine les essais répétés sur l'ensemble des comptes.
+    const recent = await q1<{ n: string }>(
+      `select count(*)::text as n from audit where action = 'connexion_echouee' and at > now() - interval '15 minutes'`,
+    );
+    if (Number(recent?.n ?? 0) >= 20) throw new HttpError(429, "Trop d'échecs de connexion récents. Réessayez dans 15 minutes.");
+    const u = await q1<{ id: string; nom: string; actif: boolean; locked: boolean }>(
+      `select id, nom, actif, (locked_until is not null and locked_until > now()) as locked from users where id = $1`,
+      [id],
     );
     if (u?.locked) throw new HttpError(429, "Compte bloqué 15 minutes après plusieurs échecs. Réessayez plus tard.");
-    if (!u || !u.actif || !(await verifyPassword(pw, u.pass_hash))) {
+    const acces = u?.actif ? await accesDe(u.id) : null;
+    if (!u || !acces || !(await verifyPassword(pw, acces.pass_hash))) {
       if (u)
         await q(
           `update users set failed_count = failed_count + 1,
@@ -178,8 +212,8 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
           [u.id],
         );
       ctx.user = null;
-      await audit(ctx, "connexion_echouee", email);
-      throw new HttpError(401, "E-mail ou mot de passe incorrect.");
+      await audit(ctx, "connexion_echouee", u?.nom ?? null);
+      throw new HttpError(401, "Mot de passe incorrect.");
     }
     await q(`update users set failed_count = 0, locked_until = null where id = $1`, [u.id]);
     ctx.user = { id: u.id, nom: u.nom } as SessionUser;
@@ -195,17 +229,35 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     return { ok: true };
   },
 
-  async changePassword(ctx) {
+  async myKey(ctx) {
     const u = ctx.user;
     if (!u) throw new HttpError(401, "Non connecté.");
-    if (!u.must_change) requireUser(ctx);
-    const pb = passwordProblem(ctx.body.newPassword);
-    if (pb) throw new HttpError(400, pb);
+    const k = await accesDe(u.id);
+    return { kdf_salt: k?.kdf_salt ?? null, wrapped_key: k?.wrapped_key ?? null };
+  },
+
+  async changePassword(ctx) {
+    const u = requireGestionnaire(ctx);
+    const k = keyMaterial(ctx.body);
     const row = await q1<{ pass_hash: string }>(`select pass_hash from users where id = $1`, [u.id]);
-    if (!row || !(await verifyPassword(String(ctx.body.oldPassword ?? ""), row.pass_hash)))
+    if (!row || !(await verifyPassword(String(ctx.body.oldAuth ?? ""), row.pass_hash)))
       throw new HttpError(400, "Mot de passe actuel incorrect.");
-    await q(`update users set pass_hash = $2, must_change = false where id = $1`, [u.id, await hashPassword(ctx.body.newPassword as string)]);
-    await audit(ctx, "changement_mot_de_passe");
+    await q(`update users set pass_hash = $2, must_change = false, kdf_salt = $3, wrapped_key = $4 where id = $1`, [
+      u.id,
+      await hashPassword(k.auth),
+      k.kdf_salt,
+      k.wrapped_key,
+    ]);
+    await audit(ctx, "changement_mot_de_passe_gestionnaire");
+    return { ok: true };
+  },
+
+  async personnelsPassword(ctx) {
+    requireGestionnaire(ctx);
+    const k = keyMaterial(ctx.body);
+    await setSetting("acces_personnels", { pass_hash: await hashPassword(k.auth), kdf_salt: k.kdf_salt, wrapped_key: k.wrapped_key });
+    await q(`delete from sessions where user_id in (select id from users where role <> 'gestionnaire')`);
+    await audit(ctx, "changement_mot_de_passe_personnels");
     return { ok: true };
   },
 
@@ -215,7 +267,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     if (u.totp_enabled) throw new HttpError(409, "Double authentification déjà activée.");
     const secret = newTotpSecret();
     await q(`update users set totp_pending = $2 where id = $1`, [u.id, secret]);
-    const url = otpauthUrl(secret, u.email);
+    const url = otpauthUrl(secret, u.nom);
     return { secret, qr: await QRCode.toDataURL(url, { margin: 1, width: 220 }) };
   },
 
@@ -248,7 +300,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
   async bootstrap(ctx) {
     requireUser(ctx);
     const [users, settings, dossiers, participants, entretiens] = await Promise.all([
-      q(`select id, nom, email, role, actif, totp_enabled from users order by nom`),
+      q(`select id, nom, role, actif, totp_enabled from users order by (role = 'gestionnaire'), nom`),
       getSettings(),
       q(`select id, numero, annee, statut, data, opened_at, closed_at, destroy_at, gel, created_at, updated_at from dossiers order by annee desc, numero desc`),
       q(`select id, dossier_id, role, referent_id, data, created_at from participants order by created_at`),
@@ -413,21 +465,11 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
 
   async userCreate(ctx) {
     requireGestionnaire(ctx);
-    const b = ctx.body;
-    const pb = passwordProblem(b.password);
-    if (pb) throw new HttpError(400, pb);
-    const role = b.role === "gestionnaire" ? "gestionnaire" : "personnel";
-    try {
-      await q(`insert into users (email, nom, role, pass_hash, must_change) values (lower($1), $2, $3, $4, true)`, [
-        str(b.email),
-        str(b.nom),
-        role,
-        await hashPassword(b.password as string),
-      ]);
-    } catch {
-      throw new HttpError(409, "Un compte existe déjà avec cet e-mail.");
-    }
-    await audit(ctx, "creation_compte", str(b.email));
+    const nom = str(ctx.body.nom, 80);
+    if (!nom) throw new HttpError(400, "Nom obligatoire.");
+    if (await q1(`select 1 from users where lower(nom) = lower($1)`, [nom])) throw new HttpError(409, "Ce nom existe déjà dans la liste.");
+    await q(`insert into users (nom, role, must_change) values ($1, 'personnel', false)`, [nom]);
+    await audit(ctx, "creation_compte", nom);
     return { ok: true };
   },
 
@@ -435,24 +477,11 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     const me = requireGestionnaire(ctx);
     const b = ctx.body;
     const id = uuid(b.id);
-    if (b.nom !== undefined) await q(`update users set nom = $2 where id = $1`, [id, str(b.nom)]);
-    if (b.role !== undefined) {
-      if (id === me.id) throw new HttpError(400, "Vous ne pouvez pas changer votre propre rôle.");
-      await q(`update users set role = $2 where id = $1`, [id, b.role === "gestionnaire" ? "gestionnaire" : "personnel"]);
-    }
+    if (b.nom !== undefined && id !== me.id) await q(`update users set nom = $2 where id = $1`, [id, str(b.nom, 80)]);
     if (b.actif !== undefined) {
       if (id === me.id) throw new HttpError(400, "Vous ne pouvez pas désactiver votre propre compte.");
       await q(`update users set actif = $2 where id = $1`, [id, !!b.actif]);
       if (!b.actif) await q(`delete from sessions where user_id = $1`, [id]);
-    }
-    if (b.password !== undefined) {
-      const pb = passwordProblem(b.password);
-      if (pb) throw new HttpError(400, pb);
-      await q(`update users set pass_hash = $2, must_change = true, failed_count = 0, locked_until = null where id = $1`, [
-        id,
-        await hashPassword(b.password as string),
-      ]);
-      await q(`delete from sessions where user_id = $1`, [id]);
     }
     if (b.resetMfa) {
       await q(`update users set totp_secret = null, totp_pending = null, totp_enabled = false where id = $1`, [id]);

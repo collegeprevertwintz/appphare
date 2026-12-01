@@ -31,10 +31,10 @@ export function pool(): Pool {
 const SCHEMA = `
 create table if not exists users (
   id uuid primary key default gen_random_uuid(),
-  email text unique not null,
+  email text unique,
   nom text not null,
   role text not null default 'personnel',
-  pass_hash text not null,
+  pass_hash text,
   must_change boolean not null default true,
   totp_secret text,
   totp_pending text,
@@ -96,6 +96,10 @@ create table if not exists entretiens (
   updated_by uuid references users(id) on delete set null
 );
 create index if not exists entretiens_date_idx on entretiens(date);
+alter table users add column if not exists kdf_salt text;
+alter table users add column if not exists wrapped_key text;
+alter table users alter column email drop not null;
+alter table users alter column pass_hash drop not null;
 create table if not exists audit (
   id bigserial primary key,
   at timestamptz not null default now(),
@@ -122,8 +126,17 @@ export function ensureSchema(): Promise<void> {
 
 export async function q<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T[]> {
   await ensureSchema();
-  const r = await pool().query(text, params);
-  return r.rows as T[];
+  try {
+    const r = await pool().query(text, params);
+    return r.rows as T[];
+  } catch (e) {
+    // Tables supprimées pendant que l'application tournait (remise à zéro de la base) : on les recrée et on réessaie.
+    if ((e as { code?: string }).code !== "42P01") throw e;
+    g.__phSchema = undefined;
+    await ensureSchema();
+    const r = await pool().query(text, params);
+    return r.rows as T[];
+  }
 }
 
 export async function q1<T = Record<string, unknown>>(text: string, params: unknown[] = []): Promise<T | undefined> {

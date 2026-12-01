@@ -1,10 +1,13 @@
 "use client";
 
-// Chiffrement côté navigateur : AES-GCM 256, clé dérivée de la phrase secrète d'équipe (PBKDF2-SHA256).
+// Chiffrement côté navigateur.
+// - Une clé d'équipe (AES-GCM 256, aléatoire) chiffre toutes les données sensibles.
+// - Pour chaque personnel, cette clé est elle-même chiffrée par une clé dérivée de SON mot de passe
+//   (PBKDF2-SHA256, 600 000 itérations, sel propre à chacun). Le serveur ne stocke que la version chiffrée.
+// - Le mot de passe n'est jamais envoyé : le serveur reçoit seulement une empreinte d'authentification.
 // Le serveur ne reçoit que des chaînes "v1:<iv>:<données chiffrées>".
 
 const ITERATIONS = 600_000;
-const CHECK_TEXT = "phare-ok";
 const STORAGE_KEY = "phare_key";
 
 const enc = new TextEncoder();
@@ -61,12 +64,47 @@ export async function decryptJson<T>(key: CryptoKey, payload: string | null | un
   }
 }
 
-export const makeCheck = (key: CryptoKey) => encryptString(key, CHECK_TEXT);
-export async function verifyCheck(key: CryptoKey, check: string): Promise<boolean> {
+// ---------- Clé d'équipe protégée par le mot de passe de chaque personnel ----------
+
+/** Empreinte envoyée au serveur pour l'authentification (le mot de passe reste dans le navigateur). */
+// Deux accès : le compte « Gestionnaire pHARe » (mot de passe propre) et les personnels (mot de passe commun).
+export type Acces = "gestionnaire" | "personnels";
+export const accesDuRole = (role: string | undefined): Acces => (role === "gestionnaire" ? "gestionnaire" : "personnels");
+
+export async function authHash(acces: Acces, password: string): Promise<string> {
+  const data = enc.encode(`phare-auth|${acces}|${password.normalize("NFC")}`);
+  const h = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(h), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+export async function newTeamKey(): Promise<CryptoKey> {
+  return crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"]);
+}
+
+async function wrapTeamKey(teamKey: CryptoKey, kek: CryptoKey): Promise<string> {
+  const raw = await crypto.subtle.exportKey("raw", teamKey);
+  return encryptString(kek, b64(raw));
+}
+
+export async function unwrapTeamKey(wrapped: string, kek: CryptoKey): Promise<CryptoKey> {
+  const raw = unb64(await decryptString(kek, wrapped));
+  return crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, true, ["encrypt", "decrypt"]);
+}
+
+/** Prépare ce qu'il faut envoyer au serveur pour un mot de passe donné : empreinte, sel et clé d'équipe chiffrée. */
+export async function keyMaterialFor(acces: Acces, password: string, teamKey: CryptoKey) {
+  const kdf_salt = newSalt();
+  const kek = await deriveKey(password, kdf_salt);
+  return { auth: await authHash(acces, password), kdf_salt, wrapped_key: await wrapTeamKey(teamKey, kek) };
+}
+
+/** Ouvre la clé d'équipe avec le mot de passe ; lève une erreur si le mot de passe est faux. */
+export async function openTeamKey(password: string, kdf_salt: string, wrapped_key: string): Promise<CryptoKey> {
+  const kek = await deriveKey(password, kdf_salt);
   try {
-    return (await decryptString(key, check)) === CHECK_TEXT;
+    return await unwrapTeamKey(wrapped_key, kek);
   } catch {
-    return false;
+    throw new Error("Mot de passe incorrect.");
   }
 }
 

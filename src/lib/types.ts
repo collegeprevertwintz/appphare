@@ -3,7 +3,6 @@ export type Role = "gestionnaire" | "personnel";
 export type UserPublic = {
   id: string;
   nom: string;
-  email: string;
   role: Role;
   actif: boolean;
   totp_enabled: boolean;
@@ -84,17 +83,17 @@ export type Settings = {
   classes: string[];
   salles: string[];
   retention_years: number;
-  crypto: { salt: string; check: string } | null;
   mfa_required: boolean;
 };
 
 export type Me = {
   needsSetup: boolean;
   mfaRequired: boolean;
+  /** Comptes proposés à la connexion (uniquement quand personne n'est connecté). */
+  comptes?: { id: string; nom: string; role: Role }[];
   user: null | {
     id: string;
     nom: string;
-    email: string;
     role: Role;
     must_change: boolean;
     totp_enabled: boolean;
