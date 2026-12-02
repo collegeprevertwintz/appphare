@@ -61,40 +61,108 @@ export function dossierLabel(d: Dossier | undefined): string {
   return d ? `${d.annee} n°${d.numero}` : "";
 }
 
-export function EntretienLine({ e, showDate = true }: { e: Entretien; showDate?: boolean }) {
+export function EntretienLine({ e, showDate = true, showDossier = true }: { e: Entretien; showDate?: boolean; showDossier?: boolean }) {
   const data = useData();
   const idx = useIndex();
   const p = idx.participants.get(e.participant_id);
   const d = idx.dossiers.get(e.dossier_id);
   const cible = idx.cibleOf.get(e.dossier_id);
+  const sansIntervenant = !e.intervenant_id && e.statut !== "annule" && e.statut !== "fait";
   return (
-    <Link
-      href={`/entretiens/${e.id}`}
-      className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm hover:border-indigo-300 hover:bg-indigo-50/40"
+    <div
+      className={`flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border bg-white px-3 py-2 text-sm hover:border-indigo-300 hover:bg-indigo-50/40 ${sansIntervenant ? "border-dashed border-red-400" : "border-slate-200"}`}
     >
-      <span className="w-32 shrink-0 font-medium tabular-nums">
-        {showDate && e.date ? frDate(e.date, { weekday: "short", day: "numeric", month: "short" }) + " " : ""}
-        {e.heure || (e.date ? "" : "À planifier")}
-      </span>
-      <span className="font-semibold">
-        {nomComplet(p)} {p?.d.classe ? <span className="font-normal text-slate-500">({p.d.classe})</span> : null}
-      </span>
-      <span className="text-slate-600">{typeLabel(e.type, e.rang)}</span>
-      {e.type !== "cible" && e.type !== "bilan" && cible && e.type !== "parents" && (
-        <span className="text-slate-500">cible : {nomComplet(cible)}</span>
-      )}
-      <span className="text-slate-500">{e.salle ? `Salle ${e.salle}` : ""}</span>
-      <span className="text-slate-500">{userNom(data.users, e.intervenant_id)}</span>
+      <Link href={`/entretiens/${e.id}`} className="flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1" title="Ouvrir la fiche d’entretien">
+        <span className="w-32 shrink-0 font-medium tabular-nums">
+          {showDate && e.date ? frDate(e.date, { weekday: "short", day: "numeric", month: "short" }) + " " : ""}
+          {e.heure || (e.date ? "" : "À planifier")}
+        </span>
+        <span className="font-semibold">
+          {e.type === "parents" ? "Parents de " : ""}
+          {nomComplet(p)} {p?.d.classe ? <span className="font-normal text-slate-500">({p.d.classe})</span> : null}
+        </span>
+        <span className="text-slate-600">{typeLabel(e.type, e.rang)}</span>
+        {e.type === "intimidateur" && cible && <span className="text-slate-500">cible : {nomComplet(cible)}</span>}
+        <span className="text-slate-500">{e.salle ? `Salle ${e.salle}` : ""}</span>
+        {sansIntervenant ? (
+          <span className="rounded bg-red-50 px-1.5 text-xs font-semibold text-red-700">Sans intervenant</span>
+        ) : (
+          <span className="text-slate-500">{userNom(data.users, e.intervenant_id)}</span>
+        )}
+      </Link>
       <span className="ml-auto flex items-center gap-2">
-        <span className="text-xs text-slate-400">{dossierLabel(d)}</span>
         {e.fiche_statut === "validee" ? (
           <span className="text-xs text-emerald-700">fiche validée</span>
         ) : e.fiche_statut === "brouillon" ? (
           <span className="text-xs text-amber-700">fiche en brouillon</span>
         ) : null}
         <StatutBadge statut={e.statut} />
+        {showDossier && d && (
+          <Link href={`/dossiers/${d.id}`} className="rounded-md px-1.5 py-0.5 text-xs text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-50" title="Ouvrir le dossier">
+            Dossier {dossierLabel(d)} ›
+          </Link>
+        )}
       </span>
-    </Link>
+    </div>
+  );
+}
+
+/** Abréviation d'un entretien pour la frise : C1, I1, P, B1. */
+export function abrev(e: Entretien): string {
+  return e.type === "cible" ? `C${e.rang}` : e.type === "intimidateur" ? `I${e.rang}` : e.type === "parents" ? "P" : `B${e.rang}`;
+}
+
+export const archiveAFaire = (d: Dossier) => d.statut !== "en_cours" && !d.archived_at;
+
+const triChrono = (a: Entretien, b: Entretien) =>
+  `${a.date ?? "9999"}${a.heure ?? ""}`.localeCompare(`${b.date ?? "9999"}${b.heure ?? ""}`);
+
+/** Frise synthétique d'un dossier : ouverture, entretiens dans l'ordre, fin de traitement. */
+export function Frise({ dossier, currentId, onNavigate }: { dossier: Dossier; currentId?: string; onNavigate?: () => void }) {
+  const data = useData();
+  const idx = useIndex();
+  const ents = data.entretiens.filter((e) => e.dossier_id === dossier.id && e.statut !== "annule").sort(triChrono);
+  const court = (iso: string) => frDate(iso, { day: "numeric", month: "numeric" });
+  return (
+    <div className="flex flex-wrap items-center gap-y-1 text-[11px] leading-5">
+      <span className="rounded-full bg-slate-100 px-1.5 text-slate-600" title={`Ouvert le ${frDate(dossier.opened_at)}`}>
+        ouvert {court(dossier.opened_at)}
+      </span>
+      {ents.map((e) => {
+        const p = idx.participants.get(e.participant_id);
+        const sans = !e.intervenant_id && e.statut !== "fait";
+        const titre = `${typeLabel(e.type, e.rang)} · ${nomComplet(p)} · ${e.date ? frDate(e.date) + (e.heure ? " " + e.heure : "") : "à planifier"} · ${
+          sans ? "sans intervenant" : userNom(data.users, e.intervenant_id)
+        } · ${ENTRETIEN_STATUTS.find((s) => s.value === e.statut)?.label}`;
+        return (
+          <span key={e.id} className="flex items-center">
+            <span className="h-px w-2 bg-slate-300" />
+            <Link
+              href={`/entretiens/${e.id}`}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                onNavigate?.();
+              }}
+              title={titre}
+              className={`whitespace-nowrap rounded-full px-1.5 tabular-nums ring-1 hover:brightness-95 ${STATUT_STYLE[e.statut]} ${
+                e.id === currentId ? "ring-2 !ring-indigo-600 font-bold" : ""
+              } ${sans ? "outline-1 outline-red-500 outline-dashed" : ""}`}
+            >
+              {e.date ? court(e.date) : "?"} {abrev(e)}
+              {e.statut === "fait" ? " ✓" : ""}
+            </Link>
+          </span>
+        );
+      })}
+      {dossier.closed_at && (
+        <span className="flex items-center">
+          <span className="h-px w-2 bg-slate-300" />
+          <span className="rounded-full bg-slate-800 px-1.5 font-semibold text-white" title={`Fin de traitement le ${frDate(dossier.closed_at)}`}>
+            fin {court(dossier.closed_at)}
+          </span>
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -103,16 +171,18 @@ export function UserSelect({
   onChange,
   allowEmpty = true,
   className = "input",
+  emptyLabel = "—",
 }: {
   value: string | null;
   onChange: (v: string | null) => void;
   allowEmpty?: boolean;
   className?: string;
+  emptyLabel?: string;
 }) {
   const data = useData();
   return (
     <select className={className} value={value ?? ""} onChange={(e) => onChange(e.target.value || null)}>
-      {allowEmpty && <option value="">—</option>}
+      {allowEmpty && <option value="">{emptyLabel}</option>}
       {data.users
         .filter((u) => u.actif || u.id === value)
         .map((u) => (

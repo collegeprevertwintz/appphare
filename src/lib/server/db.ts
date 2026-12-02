@@ -99,6 +99,8 @@ create index if not exists entretiens_date_idx on entretiens(date);
 alter table users add column if not exists kdf_salt text;
 alter table users add column if not exists wrapped_key text;
 alter table users alter column email drop not null;
+alter table dossiers add column if not exists archived_at timestamptz;
+alter table dossiers add column if not exists archived_by text;
 alter table users alter column pass_hash drop not null;
 create table if not exists audit (
   id bigserial primary key,

@@ -198,3 +198,21 @@
     break-inside: avoid;
   }
 }
+
+/* Encadré « fin de traitement » de la page de garde (archives à conserver 6 ans) */
+.ph-archive {
+  display: flex;
+  gap: 10mm;
+  margin: 4mm 0;
+  padding: 3mm 5mm;
+  border: 2px solid #000;
+}
+.ph-archive span {
+  display: block;
+  font-size: 9pt;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.ph-archive b {
+  font-size: 15pt;
+}

@@ -49,6 +49,9 @@ export type DossierRow = {
   closed_at: string | null;
   destroy_at: string | null;
   gel: boolean;
+  /** Date d'impression de l'archive papier (dossier clôturé). */
+  archived_at: string | null;
+  archived_by: string | null;
   created_at: string;
   updated_at: string;
 };

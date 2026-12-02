@@ -8,7 +8,9 @@ export default function PrintBar({
   event,
   objet,
   footer,
+  children,
 }: {
+  children?: React.ReactNode;
   title: string;
   event: "impression_fiche" | "impression_dossier";
   objet: string;
@@ -36,6 +38,7 @@ export default function PrintBar({
       <button className="btn-primary ml-auto" onClick={() => window.print()}>
         Imprimer
       </button>
+      {children}
     </div>
     </>
   );

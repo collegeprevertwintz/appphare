@@ -1,6 +1,7 @@
 "use client";
 
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { rpc } from "@/lib/client/api";
 import { frDate, nomComplet, useApp, useData } from "@/lib/client/store";
 import { dossierLabel } from "@/components/common";
 import { FicheBilan, FicheCible, FicheIntimidateur, FicheParents, Footer, dateLongue } from "@/components/print/Fiches";
@@ -10,8 +11,9 @@ import { DOSSIER_STATUTS, ENTRETIEN_STATUTS, PARTICIPANT_ROLES } from "@/lib/typ
 
 export default function PrintDossier() {
   const { id } = useParams<{ id: string }>();
-  const { me } = useApp();
+  const { me, reload } = useApp();
   const data = useData();
+  const archive = useSearchParams().get("archive") === "1";
   const d = data.dossiers.find((x) => x.id === id);
   if (!d) return <p className="p-8 text-center">Dossier introuvable.</p>;
   const parts = data.participants.filter((p) => p.dossier_id === id);
@@ -25,7 +27,27 @@ export default function PrintDossier() {
 
   return (
     <>
-      <PrintBar title={`Dossier pHARe ${dossierLabel(d)}`} event="impression_dossier" objet={dossierLabel(d)} footer={data.settings.etablissement} />
+      <PrintBar
+        title={`${archive ? "Archive" : "Dossier"} pHARe ${dossierLabel(d)}`}
+        event="impression_dossier"
+        objet={dossierLabel(d)}
+        footer={data.settings.etablissement}
+      >
+        {archive &&
+          (d.archived_at ? (
+            <span className="text-sm text-emerald-800">✓ Archivé le {frDate(d.archived_at.slice(0, 10))}</span>
+          ) : (
+            <button
+              className="btn-secondary"
+              onClick={async () => {
+                await rpc("dossierUpdate", { id: d.id, archived: true });
+                await reload();
+              }}
+            >
+              Confirmer : archive imprimée
+            </button>
+          ))}
+      </PrintBar>
 
       <section className="sheet ph-garde">
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -33,14 +55,25 @@ export default function PrintDossier() {
         <p style={{ marginTop: "4mm" }}>
           <b>PROTOCOLE « BIEN-ETRE AU COLLEGE »</b> — <span className="ph-conf"><b>CONFIDENTIEL</b></span>
         </p>
-        <h1>Dossier pHARe {dossierLabel(d)}</h1>
+        <h1>{archive ? "Archive du dossier" : "Dossier"} pHARe {dossierLabel(d)}</h1>
+        {d.closed_at && (
+          <div className="ph-archive">
+            <div>
+              <span>Fin de traitement</span>
+              <b>{frDate(d.closed_at, { day: "numeric", month: "long", year: "numeric" })}</b>
+            </div>
+            <div>
+              <span>À conserver jusqu’au</span>
+              <b>{frDate(d.destroy_at, { day: "numeric", month: "long", year: "numeric" })}</b>
+            </div>
+          </div>
+        )}
         <p>
           <b>Élève cible :</b> {nomComplet(cible)} {cible?.d.classe ? `(${cible.d.classe})` : ""} — référent : {nomU(cible?.referent_id ?? null)}
         </p>
         <p>
           <b>Ouvert le :</b> {frDate(d.opened_at)} &nbsp; <b>Statut :</b> {DOSSIER_STATUTS.find((s) => s.value === d.statut)?.label}
-          {d.closed_at && <> &nbsp; <b>Clôturé le :</b> {frDate(d.closed_at)}</>}
-          {d.destroy_at && <> &nbsp; <b>Destruction prévue le :</b> {frDate(d.destroy_at)}</>}
+
         </p>
         {d.d.origine && <p><b>Origine du signalement :</b> {d.d.origine}</p>}
         {d.d.motif && <p><b>Motif du classement :</b> {d.d.motif}</p>}

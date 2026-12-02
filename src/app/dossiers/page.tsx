@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { rpc } from "@/lib/client/api";
 import { frDate, nomComplet, todayIso, useApp, useData, userNom } from "@/lib/client/store";
-import { ClasseInput, DossierBadge, Modal, UserSelect, useIndex } from "@/components/common";
+import { ClasseInput, DossierBadge, Frise, Modal, UserSelect, archiveAFaire, useIndex } from "@/components/common";
 import { DOSSIER_STATUTS, type DossierStatut } from "@/lib/types";
 
 function NouveauDossier({ onClose }: { onClose: () => void }) {
@@ -72,7 +72,8 @@ export default function Dossiers() {
   const data = useData();
   const idx = useIndex();
   const [search, setSearch] = useState("");
-  const [statut, setStatut] = useState<DossierStatut | "tous" | "clos">("en_cours");
+  const [statut, setStatut] = useState<DossierStatut | "tous" | "clos" | "a_archiver">("en_cours");
+  const router = useRouter();
   const [nouveau, setNouveau] = useState(false);
   const today = todayIso();
 
@@ -83,7 +84,9 @@ export default function Dossiers() {
   const rows = useMemo(() => {
     const s = search.trim().toLowerCase();
     return data.dossiers
-      .filter((d) => (statut === "tous" ? true : statut === "clos" ? d.statut !== "en_cours" : d.statut === statut))
+      .filter((d) =>
+        statut === "tous" ? true : statut === "clos" ? d.statut !== "en_cours" : statut === "a_archiver" ? archiveAFaire(d) : d.statut === statut,
+      )
       .map((d) => {
         const parts = data.participants.filter((p) => p.dossier_id === d.id);
         const ents = data.entretiens.filter((e) => e.dossier_id === d.id && e.statut !== "annule");
@@ -106,6 +109,7 @@ export default function Dossiers() {
         <select className="input !w-auto" value={statut} onChange={(e) => setStatut(e.target.value as typeof statut)}>
           <option value="en_cours">En cours</option>
           <option value="clos">Clôturés</option>
+          <option value="a_archiver">Archive papier à imprimer</option>
           {DOSSIER_STATUTS.filter((s) => s.value !== "en_cours").map((s) => (
             <option key={s.value} value={s.value}>
               {s.label}
@@ -125,14 +129,15 @@ export default function Dossiers() {
               <th className="px-3 py-2">Élève cible</th>
               <th className="px-3 py-2">Référent</th>
               <th className="px-3 py-2">Autres élèves</th>
-              <th className="px-3 py-2">Entretiens</th>
+              <th className="px-3 py-2">Frise des entretiens</th>
               <th className="px-3 py-2">Prochain RDV</th>
               <th className="px-3 py-2">Statut</th>
+              <th className="px-3 py-2">Fin de traitement</th>
             </tr>
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.d.id} className="border-t border-slate-100 hover:bg-indigo-50/40">
+              <tr key={r.d.id} className="cursor-pointer border-t border-slate-100 align-top hover:bg-indigo-50/40" onClick={() => router.push(`/dossiers/${r.d.id}`)}>
                 <td className="px-3 py-2 tabular-nums text-slate-500">
                   <Link href={`/dossiers/${r.d.id}`}>{r.d.annee.slice(2, 4)}-{String(r.d.numero).padStart(3, "0")}</Link>
                 </td>
@@ -144,16 +149,32 @@ export default function Dossiers() {
                 </td>
                 <td className="px-3 py-2">{userNom(data.users, r.cible?.referent_id)}</td>
                 <td className="px-3 py-2 text-slate-600">{r.parts.filter((p) => p.role !== "cible").map((p) => nomComplet(p)).join(", ")}</td>
-                <td className="px-3 py-2 tabular-nums">{r.nb}</td>
+                <td className="px-3 py-2">
+                  <Frise dossier={r.d} />
+                </td>
                 <td className="px-3 py-2">{r.prochain ? `${frDate(r.prochain.date, { day: "numeric", month: "short" })} ${r.prochain.heure ?? ""}` : "—"}</td>
                 <td className="px-3 py-2">
                   <DossierBadge statut={r.d.statut} />
+                </td>
+                <td className="whitespace-nowrap px-3 py-2">
+                  {r.d.closed_at ? (
+                    <>
+                      <div className="font-semibold">{frDate(r.d.closed_at)}</div>
+                      {archiveAFaire(r.d) ? (
+                        <span className="rounded bg-sky-100 px-1.5 text-xs font-semibold text-sky-900">Archive à imprimer</span>
+                      ) : (
+                        <span className="text-xs text-slate-500">archivé le {frDate(r.d.archived_at?.slice(0, 10))}</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-slate-400">—</span>
+                  )}
                 </td>
               </tr>
             ))}
             {rows.length === 0 && (
               <tr>
-                <td colSpan={7} className="px-3 py-8 text-center text-slate-500">
+                <td colSpan={8} className="px-3 py-8 text-center text-slate-500">
                   Aucun dossier.
                 </td>
               </tr>
@@ -161,6 +182,10 @@ export default function Dossiers() {
           </tbody>
         </table>
       </div>
+      <p className="mt-2 text-xs text-slate-500">
+        Frise : C = entretien cible, I = intimidateur, P = parents, B = bilan, ✓ = effectué. Pointillés rouges : sans intervenant.
+        Cliquez sur une pastille pour ouvrir la fiche, ou sur la ligne pour ouvrir le dossier.
+      </p>
       {nouveau && <NouveauDossier onClose={() => setNouveau(false)} />}
     </div>
   );

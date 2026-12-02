@@ -22,7 +22,7 @@ export default function PlanifierModal({
   onClose: () => void;
   openAfter?: boolean;
 }) {
-  const { me, reload } = useApp();
+  const { reload } = useApp();
   const data = useData();
   const router = useRouter();
   const participants = data.participants.filter((p) => p.dossier_id === dossierId);
@@ -33,7 +33,7 @@ export default function PlanifierModal({
   const [date, setDate] = useState("");
   const [heure, setHeure] = useState("");
   const [salle, setSalle] = useState("");
-  const [intervenant, setIntervenant] = useState<string | null>(p?.referent_id ?? me?.user?.id ?? null);
+  const [intervenant, setIntervenant] = useState<string | null>(p?.referent_id ?? null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -70,7 +70,7 @@ export default function PlanifierModal({
               const np = participants.find((x) => x.id === e.target.value);
               if (np) {
                 setType(typesFor(np.role)[0]);
-                if (np.referent_id) setIntervenant(np.referent_id);
+                setIntervenant(np.referent_id);
               }
             }}
           >
@@ -112,7 +112,8 @@ export default function PlanifierModal({
         </div>
         <div>
           <label className="label">Mené par</label>
-          <UserSelect value={intervenant} onChange={setIntervenant} />
+          <UserSelect value={intervenant} onChange={setIntervenant} emptyLabel="— à attribuer plus tard —" />
+          {!intervenant && <p className="mt-1 text-xs text-red-700">L’entretien apparaîtra en rouge dans l’agenda tant que personne ne le prend en charge.</p>}
         </div>
         {conflits.length > 0 && (
           <p className="rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-900">

@@ -302,7 +302,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     const [users, settings, dossiers, participants, entretiens] = await Promise.all([
       q(`select id, nom, role, actif, totp_enabled from users order by (role = 'gestionnaire'), nom`),
       getSettings(),
-      q(`select id, numero, annee, statut, data, opened_at, closed_at, destroy_at, gel, created_at, updated_at from dossiers order by annee desc, numero desc`),
+      q(`select id, numero, annee, statut, data, opened_at, closed_at, destroy_at, gel, archived_at, archived_by, created_at, updated_at from dossiers order by annee desc, numero desc`),
       q(`select id, dossier_id, role, referent_id, data, created_at from participants order by created_at`),
       q(`select id, dossier_id, participant_id, type, rang, date, heure, salle, intervenant_id, statut, fiche, fiche_statut, updated_at from entretiens order by date nulls last, heure`),
     ]);
@@ -339,7 +339,10 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
       const statut = oneOf(b.statut, DOSSIER_STATUTS);
       const years = (await getSettings()).retention_years;
       if (statut === "en_cours") {
-        await q(`update dossiers set statut = $2, closed_at = null, destroy_at = null, updated_at = now() where id = $1`, [id, statut]);
+        await q(
+          `update dossiers set statut = $2, closed_at = null, destroy_at = null, archived_at = null, archived_by = null, updated_at = now() where id = $1`,
+          [id, statut],
+        );
       } else if (cur.statut === "en_cours") {
         await q(
           `update dossiers set statut = $2, closed_at = current_date,
@@ -350,6 +353,26 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
         await q(`update dossiers set statut = $2, updated_at = now() where id = $1`, [id, statut]);
       }
       await audit(ctx, `statut_dossier:${statut}`, `${cur.annee} n°${cur.numero}`);
+    }
+    if (b.closed_at !== undefined) {
+      const fin = date(b.closed_at);
+      if (!fin) throw new HttpError(400, "Date de fin de traitement obligatoire.");
+      const years = (await getSettings()).retention_years;
+      await q(
+        `update dossiers set closed_at = $2::date, destroy_at = ($2::date + make_interval(years => $3::int))::date, updated_at = now()
+          where id = $1 and statut <> 'en_cours'`,
+        [id, fin, years],
+      );
+      await audit(ctx, "date_fin_traitement", `${cur.annee} n°${cur.numero}`);
+    }
+    if (b.archived !== undefined) {
+      if (b.archived) {
+        await q(`update dossiers set archived_at = now(), archived_by = $2 where id = $1`, [id, ctx.user?.nom ?? null]);
+        await audit(ctx, "archive_imprimee", `${cur.annee} n°${cur.numero}`);
+      } else {
+        await q(`update dossiers set archived_at = null, archived_by = null where id = $1`, [id]);
+        await audit(ctx, "archive_annulee", `${cur.annee} n°${cur.numero}`);
+      }
     }
     if (b.gel !== undefined) {
       requireGestionnaire(ctx);
@@ -407,7 +430,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
       `insert into entretiens (dossier_id, participant_id, type, rang, date, heure, salle, intervenant_id, updated_by)
        values ($1, $2, $3, (select count(*) + 1 from entretiens where participant_id = $2 and type = $3), $4, $5, $6, $7, $8)
        returning id`,
-      [p.dossier_id, participant, type, date(b.date), optStr(b.heure, 10), optStr(b.salle, 60), optUuid(b.intervenant_id) ?? u.id, u.id],
+      [p.dossier_id, participant, type, date(b.date), optStr(b.heure, 10), optStr(b.salle, 60), "intervenant_id" in b ? optUuid(b.intervenant_id) : u.id, u.id],
     );
     await audit(ctx, `planification_entretien:${type}`, await dref(p.dossier_id));
     return { id: e!.id };

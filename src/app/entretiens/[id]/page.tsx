@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { rpc } from "@/lib/client/api";
 import { frDate, nomComplet, useApp, useData } from "@/lib/client/store";
-import { SalleInput, STATUT_STYLE, UserSelect, dossierLabel, useIndex } from "@/components/common";
+import { DossierBadge, Frise, SalleInput, STATUT_STYLE, UserSelect, dossierLabel, useIndex } from "@/components/common";
 import FicheForm from "@/components/FicheForm";
 import { ficheFields, typeLabel } from "@/lib/fiches";
 import { ENTRETIEN_STATUTS, type FicheData } from "@/lib/types";
@@ -85,12 +85,28 @@ export default function EntretienPage() {
 
   return (
     <div className="mx-auto max-w-4xl">
-      <div className="mb-1 text-sm text-slate-500">
-        <Link href={`/dossiers/${e.dossier_id}`} className="hover:underline">
-          {dossierLabel(d)} · {nomComplet(cible)}
-        </Link>{" "}
-        / {typeLabel(e.type, e.rang)}
-      </div>
+      {d && (
+        <section className="mb-5 rounded-xl border border-indigo-100 bg-indigo-50/60 px-4 py-3">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <Link href={`/dossiers/${d.id}`} className="font-semibold text-indigo-900 hover:underline">
+              Dossier {dossierLabel(d)} · {nomComplet(cible)} {cible?.d.classe ? `(${cible.d.classe})` : ""}
+            </Link>
+            <DossierBadge statut={d.statut} />
+            <div className="ml-auto flex flex-wrap gap-2">
+              <Link href={`/dossiers/${d.id}`} className="btn-secondary !py-1">
+                Ouvrir le dossier
+              </Link>
+              <Link href={`/impression/dossier/${d.id}`} target="_blank" className="btn-secondary !py-1">
+                Imprimer le dossier complet
+              </Link>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <span className="text-xs text-slate-500">Fiches du dossier :</span>
+            <Frise dossier={d} currentId={e.id} />
+          </div>
+        </section>
+      )}
       <div className="mb-4 flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold">
           {typeLabel(e.type, e.rang)} : {e.type === "parents" ? `parents de ${nomComplet(p)}` : nomComplet(p)}{" "}
@@ -118,7 +134,12 @@ export default function EntretienPage() {
           </div>
           <div>
             <label className="label">{e.type === "cible" ? "Référent cible" : e.type === "intimidateur" ? "Entretien mené par" : "Intervenant"}</label>
-            <UserSelect value={e.intervenant_id} onChange={(v) => void updatePlanning({ intervenant_id: v })} />
+            <UserSelect
+              value={e.intervenant_id}
+              emptyLabel="— à attribuer —"
+              className={`input ${!e.intervenant_id ? "!border-red-400 !bg-red-50" : ""}`}
+              onChange={(v) => void updatePlanning({ intervenant_id: v })}
+            />
           </div>
         </div>
         <div className="mt-3 flex flex-wrap gap-2">

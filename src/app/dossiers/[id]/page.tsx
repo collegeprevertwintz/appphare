@@ -5,7 +5,7 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { rpc } from "@/lib/client/api";
 import { frDate, nomComplet, useApp, useData, type Participant } from "@/lib/client/store";
-import { ClasseInput, DossierBadge, EntretienLine, Modal, UserSelect, dossierLabel } from "@/components/common";
+import { ClasseInput, DossierBadge, EntretienLine, Frise, Modal, UserSelect, archiveAFaire, dossierLabel } from "@/components/common";
 import PlanifierModal from "@/components/PlanifierModal";
 import { DOSSIER_STATUTS, PARTICIPANT_ROLES, type DossierData, type DossierStatut, type ParticipantRole } from "@/lib/types";
 
@@ -124,6 +124,11 @@ export default function DossierPage() {
           <Link href={`/impression/dossier/${d.id}`} target="_blank" className="btn-secondary">
             Imprimer le dossier complet
           </Link>
+          {d.statut !== "en_cours" && (
+            <Link href={`/impression/dossier/${d.id}?archive=1`} target="_blank" className={archiveAFaire(d) ? "btn-primary" : "btn-secondary"}>
+              Imprimer l’archive
+            </Link>
+          )}
           {gestionnaire && (
             <button
               className="btn-danger"
@@ -139,6 +144,56 @@ export default function DossierPage() {
           )}
         </div>
       </div>
+
+      {d.closed_at && (
+        <section className={`mb-5 flex flex-wrap items-center gap-x-8 gap-y-3 rounded-xl border-2 px-5 py-4 ${archiveAFaire(d) ? "border-sky-400 bg-sky-50" : "border-slate-300 bg-white"}`}>
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Fin de traitement</div>
+            <div className="text-2xl font-bold">{frDate(d.closed_at, { day: "numeric", month: "long", year: "numeric" })}</div>
+          </div>
+          <div>
+            <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Archives à conserver jusqu’au</div>
+            <div className="text-lg font-semibold">{frDate(d.destroy_at, { day: "numeric", month: "long", year: "numeric" })}</div>
+          </div>
+          <div className="ml-auto text-sm">
+            {d.archived_at ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-emerald-800">
+                  ✓ Archive imprimée le {frDate(d.archived_at.slice(0, 10))}
+                  {d.archived_by ? ` par ${d.archived_by}` : ""}
+                </span>
+                <button
+                  className="text-xs text-slate-500 underline"
+                  onClick={async () => {
+                    await rpc("dossierUpdate", { id, archived: false });
+                    await reload();
+                  }}
+                >
+                  annuler
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-sky-900">Archive papier pas encore imprimée</span>
+                <button
+                  className="btn-secondary !py-1 text-xs"
+                  onClick={async () => {
+                    await rpc("dossierUpdate", { id, archived: true });
+                    await reload();
+                  }}
+                >
+                  Marquer comme imprimée
+                </button>
+              </div>
+            )}
+          </div>
+        </section>
+      )}
+
+      <section className="card mb-5 !p-3">
+        <div className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Frise du dossier</div>
+        <Frise dossier={d} />
+      </section>
 
       <div className="grid gap-6 lg:grid-cols-[1fr_300px]">
         <div className="grid content-start gap-4">
@@ -183,7 +238,7 @@ export default function DossierPage() {
                   </div>
                 </div>
                 <div className="grid gap-2">
-                  {ents.length ? ents.map((e) => <EntretienLine key={e.id} e={e} />) : <p className="text-sm text-slate-500">Aucun entretien.</p>}
+                  {ents.length ? ents.map((e) => <EntretienLine key={e.id} e={e} showDossier={false} />) : <p className="text-sm text-slate-500">Aucun entretien.</p>}
                 </div>
               </section>
             );
@@ -206,13 +261,30 @@ export default function DossierPage() {
               <dd>{frDate(d.opened_at)}</dd>
               {d.closed_at && (
                 <>
-                  <dt className="text-slate-500">Clôturé le</dt>
-                  <dd>{frDate(d.closed_at)}</dd>
+                  <dt className="self-center text-slate-500">Fin de traitement</dt>
+                  <dd>
+                    <input
+                      type="date"
+                      className="rounded-md border border-slate-200 px-2 py-0.5"
+                      value={d.closed_at}
+                      aria-label="Date de fin de traitement"
+                      onChange={async (e) => {
+                        if (!e.target.value) return;
+                        await rpc("dossierUpdate", { id, closed_at: e.target.value });
+                        await reload();
+                      }}
+                    />
+                  </dd>
                   <dt className="text-slate-500">Destruction</dt>
                   <dd>{frDate(d.destroy_at)}</dd>
                 </>
               )}
             </dl>
+            {d.statut === "en_cours" && (
+              <p className="mt-2 text-xs text-slate-500">
+                Choisir un statut « Clôturé » ou « Classé » fixe la fin de traitement à aujourd’hui (modifiable ensuite).
+              </p>
+            )}
             {gestionnaire && d.statut !== "en_cours" && (
               <label className="mt-3 flex items-center gap-2 text-sm">
                 <input

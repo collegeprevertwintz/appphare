@@ -1,9 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { addDays, nomComplet, todayIso, useApp, useData, type Entretien } from "@/lib/client/store";
-import { EntretienLine, dossierLabel, useIndex } from "@/components/common";
+import { addDays, frDate, nomComplet, todayIso, useApp, useData, type Entretien } from "@/lib/client/store";
+import { EntretienLine, archiveAFaire, dossierLabel, useIndex } from "@/components/common";
 
 function Section({ title, items, empty }: { title: string; items: Entretien[]; empty: string }) {
   return (
@@ -22,12 +21,15 @@ export default function Accueil() {
   const { me } = useApp();
   const data = useData();
   const idx = useIndex();
-  const [mine, setMine] = useState(true);
   const today = todayIso();
   const in7 = addDays(today, 7);
-  const uid = me?.user?.id;
 
-  const visible = data.entretiens.filter((e) => e.statut !== "annule" && (!mine || e.intervenant_id === uid));
+  // Toute l'équipe pHARe voit tous les entretiens : le suivi est collectif.
+  const visible = data.entretiens.filter((e) => e.statut !== "annule");
+  const sansIntervenant = visible
+    .filter((e) => !e.intervenant_id && e.statut !== "fait")
+    .sort((a, b) => `${a.date ?? "9999"}${a.heure}`.localeCompare(`${b.date ?? "9999"}${b.heure}`));
+  const aArchiver = data.dossiers.filter(archiveAFaire);
   const aVenir = visible.filter((e) => e.date && e.date >= today && e.date <= in7).sort((a, b) => `${a.date}${a.heure}`.localeCompare(`${b.date}${b.heure}`));
   const aSaisir = visible.filter((e) => e.date && e.date <= today && e.fiche_statut !== "validee" && e.statut !== "a_reporter");
   const aReporter = visible.filter((e) => e.statut === "a_reporter");
@@ -52,18 +54,26 @@ export default function Accueil() {
     <div>
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <h1 className="text-2xl font-semibold">Bonjour {me?.user?.nom}</h1>
-        <div className="ml-auto flex rounded-lg bg-white p-1 ring-1 ring-slate-200">
-          <button className={`rounded-md px-3 py-1 text-sm ${mine ? "bg-indigo-700 text-white" : ""}`} onClick={() => setMine(true)}>
-            Mes entretiens
-          </button>
-          <button className={`rounded-md px-3 py-1 text-sm ${!mine ? "bg-indigo-700 text-white" : ""}`} onClick={() => setMine(false)}>
-            Toute l’équipe
-          </button>
-        </div>
-        <Link href="/dossiers?nouveau=1" className="btn-primary">
+        <Link href="/dossiers?nouveau=1" className="btn-primary ml-auto">
           + Nouveau dossier
         </Link>
       </div>
+
+      {aArchiver.length > 0 && (
+        <section className="mb-4 rounded-xl border border-sky-200 bg-sky-50 p-4">
+          <h2 className="mb-2 text-sm font-semibold text-sky-900">Archives papier à imprimer ({aArchiver.length})</h2>
+          <ul className="grid gap-1 text-sm text-sky-900">
+            {aArchiver.map((d) => (
+              <li key={d.id}>
+                <Link className="underline" href={`/dossiers/${d.id}`}>
+                  {dossierLabel(d)} · {nomComplet(idx.cibleOf.get(d.id))}
+                </Link>{" "}
+                : fin de traitement le {frDate(d.closed_at)}, archive non imprimée
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {(sansSuivi.length > 0 || inquietude.length > 0) && (
         <section className="mb-6 rounded-xl border border-orange-200 bg-orange-50 p-4">
@@ -86,6 +96,17 @@ export default function Accueil() {
               </li>
             ))}
           </ul>
+        </section>
+      )}
+
+      {sansIntervenant.length > 0 && (
+        <section className="mb-6 rounded-xl border border-dashed border-red-300 bg-red-50/50 p-4">
+          <h2 className="mb-2 text-sm font-semibold text-red-800">Entretiens sans intervenant : qui les prend en charge ? ({sansIntervenant.length})</h2>
+          <div className="grid gap-2">
+            {sansIntervenant.map((e) => (
+              <EntretienLine key={e.id} e={e} />
+            ))}
+          </div>
         </section>
       )}
 
