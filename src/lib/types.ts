@@ -16,10 +16,11 @@ export const DOSSIER_STATUTS: { value: DossierStatut; label: string }[] = [
   { value: "hors_phare", label: "Classé hors pHARe" },
 ];
 
-export type ParticipantRole = "cible" | "intimidateur" | "soutien";
+export type ParticipantRole = "cible" | "intimidateur" | "temoin" | "soutien";
 export const PARTICIPANT_ROLES: { value: ParticipantRole; label: string }[] = [
   { value: "cible", label: "Élève cible" },
   { value: "intimidateur", label: "Intimidateur présumé" },
+  { value: "temoin", label: "Témoin" },
   { value: "soutien", label: "Élève soutien" },
 ];
 
@@ -62,8 +63,11 @@ export type ParticipantRow = {
   role: ParticipantRole;
   referent_id: string | null;
   data: string;
+  eleve_id: string | null;
   created_at: string;
 };
+
+export type EleveRow = { id: string; data: string; created_at: string };
 
 export type EntretienRow = {
   id: string;
@@ -110,9 +114,12 @@ export type Bootstrap = {
   dossiers: DossierRow[];
   participants: ParticipantRow[];
   entretiens: EntretienRow[];
+  eleves: EleveRow[];
 };
 
 // Données chiffrées (déchiffrées côté navigateur uniquement)
 export type DossierData = { origine?: string; notes?: string; motif?: string };
 export type ParticipantData = { nom: string; prenom: string; classe: string };
+/** Identité d'un élève (registre) : INE facultatif, utile pour le lien avec perdirNote. */
+export type EleveData = { nom: string; prenom: string; classe: string; ine?: string };
 export type FicheData = Record<string, unknown>;

@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { NextRequest, NextResponse } from "next/server";
 import QRCode from "qrcode";
 import { q, q1 } from "@/lib/server/db";
@@ -14,6 +15,7 @@ import {
 } from "@/lib/server/auth";
 import { newTotpSecret, otpauthUrl, verifyTotp } from "@/lib/server/totp";
 import { purgeExpired } from "@/lib/server/purge";
+import { HttpError, checkIntimidateur, cipher, cleanupEleves, createDossier, resolveEleve, uuid } from "@/lib/server/ops";
 import {
   DOSSIER_STATUTS,
   ENTRETIEN_STATUTS,
@@ -24,11 +26,6 @@ import {
 
 export const dynamic = "force-dynamic";
 
-class HttpError extends Error {
-  constructor(public status: number, message: string) {
-    super(message);
-  }
-}
 
 type Body = Record<string, unknown> & { action?: string };
 type Ctx = { req: NextRequest; body: Body; res: NextResponse | null; user: SessionUser | null; ip: string; mfaRequired: boolean };
@@ -39,10 +36,6 @@ const str = (v: unknown, max = 200): string => {
 };
 const optStr = (v: unknown, max = 200): string | null =>
   v === null || v === undefined || v === "" ? null : str(v, max);
-const cipher = (v: unknown): string => {
-  if (typeof v !== "string" || !v.startsWith("v1:") || v.length > 400_000) throw new HttpError(400, "Donnée chiffrée invalide.");
-  return v;
-};
 const optCipher = (v: unknown): string | null => (v === null || v === undefined ? null : cipher(v));
 const salt = (v: unknown): string => {
   if (typeof v !== "string" || !/^[A-Za-z0-9+/=]{16,64}$/.test(v)) throw new HttpError(400, "Paramètre de chiffrement invalide.");
@@ -56,10 +49,6 @@ function keyMaterial(b: Body) {
 const oneOf = <T extends string>(v: unknown, list: { value: T }[]): T => {
   if (typeof v !== "string" || !list.some((x) => x.value === v)) throw new HttpError(400, "Valeur invalide.");
   return v as T;
-};
-const uuid = (v: unknown): string => {
-  if (typeof v !== "string" || !/^[0-9a-f-]{36}$/i.test(v)) throw new HttpError(400, "Identifiant invalide.");
-  return v;
 };
 const optUuid = (v: unknown): string | null => (v === null || v === undefined || v === "" ? null : uuid(v));
 const date = (v: unknown): string | null => {
@@ -102,10 +91,6 @@ async function setSetting(key: string, value: unknown) {
   ]);
 }
 
-function anneeScolaire(d = new Date()): string {
-  const y = d.getFullYear();
-  return d.getMonth() >= 7 ? `${y}-${y + 1}` : `${y - 1}-${y}`;
-}
 
 function requireUser(ctx: Ctx): SessionUser {
   const u = ctx.user;
@@ -299,33 +284,24 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
   // ---------- Données ----------
   async bootstrap(ctx) {
     requireUser(ctx);
-    const [users, settings, dossiers, participants, entretiens] = await Promise.all([
+    const [users, settings, dossiers, participants, entretiens, eleves] = await Promise.all([
       q(`select id, nom, role, actif, totp_enabled from users order by (role = 'gestionnaire'), nom`),
       getSettings(),
       q(`select id, numero, annee, statut, data, opened_at, closed_at, destroy_at, gel, archived_at, archived_by, created_at, updated_at from dossiers order by annee desc, numero desc`),
-      q(`select id, dossier_id, role, referent_id, data, created_at from participants order by created_at`),
+      q(`select id, dossier_id, role, referent_id, data, eleve_id, created_at from participants order by created_at`),
       q(`select id, dossier_id, participant_id, type, rang, date, heure, salle, intervenant_id, statut, fiche, fiche_statut, updated_at from entretiens order by date nulls last, heure`),
+      q(`select id, data, created_at from eleves order by created_at`),
     ]);
-    return { users, settings, dossiers, participants, entretiens };
+    return { users, settings, dossiers, participants, entretiens, eleves };
   },
 
   async dossierCreate(ctx) {
     const u = requireUser(ctx);
     const b = ctx.body;
-    const annee = anneeScolaire();
-    const d = await q1<{ id: string; numero: number }>(
-      `insert into dossiers (numero, annee, data, created_by)
-       values ((select coalesce(max(numero), 0) + 1 from dossiers where annee = $1), $1, $2, $3)
-       returning id, numero`,
-      [annee, cipher(b.data), u.id],
-    );
-    await q(`insert into participants (dossier_id, role, referent_id, data) values ($1, 'cible', $2, $3)`, [
-      d!.id,
-      optUuid(b.referent_id),
-      cipher(b.cible),
-    ]);
-    await audit(ctx, "creation_dossier", `${annee} n°${d!.numero}`);
-    return { id: d!.id };
+    const eleveId = await resolveEleve(b.eleve_id, b.eleve ?? (b.eleve_id ? undefined : b.cible));
+    const d = await createDossier({ data: cipher(b.data), cible: cipher(b.cible), eleveId, referentId: optUuid(b.referent_id), createdBy: u.id });
+    await audit(ctx, "creation_dossier", `${d.annee} n°${d.numero}`);
+    return { id: d.id };
   },
 
   async dossierUpdate(ctx) {
@@ -386,6 +362,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     requireGestionnaire(ctx);
     const id = uuid(ctx.body.id);
     const cur = await q1<{ numero: number; annee: string }>(`delete from dossiers where id = $1 returning numero, annee`, [id]);
+    await cleanupEleves();
     if (cur) await audit(ctx, "suppression_dossier", `${cur.annee} n°${cur.numero}`);
     return { ok: true };
   },
@@ -393,9 +370,16 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
   async participantCreate(ctx) {
     requireUser(ctx);
     const b = ctx.body;
+    const role = oneOf(b.role, PARTICIPANT_ROLES);
+    if (role === "cible") throw new HttpError(400, "Le dossier a déjà son élève cible.");
+    if (b.eleve_id) await checkIntimidateur(uuid(b.eleve_id), role);
+    const dossierId = uuid(b.dossier_id);
+    if (b.eleve_id && (await q1(`select 1 from participants where dossier_id = $1 and eleve_id = $2`, [dossierId, uuid(b.eleve_id)])))
+      throw new HttpError(409, "Cet élève figure déjà dans ce dossier.");
+    const eleveId = await resolveEleve(b.eleve_id, b.eleve ?? (b.eleve_id ? undefined : b.data));
     const p = await q1<{ id: string }>(
-      `insert into participants (dossier_id, role, referent_id, data) values ($1, $2, $3, $4) returning id`,
-      [uuid(b.dossier_id), oneOf(b.role, PARTICIPANT_ROLES), optUuid(b.referent_id), cipher(b.data)],
+      `insert into participants (dossier_id, role, referent_id, data, eleve_id) values ($1, $2, $3, $4, $5) returning id`,
+      [dossierId, role, optUuid(b.referent_id), cipher(b.data), eleveId],
     );
     await audit(ctx, "ajout_participant", await dref(b.dossier_id as string));
     return { id: p!.id };
@@ -405,9 +389,18 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     requireUser(ctx);
     const b = ctx.body;
     const id = uuid(b.id);
+    const cur = await q1<{ eleve_id: string | null; role: string }>(`select eleve_id, role from participants where id = $1`, [id]);
+    if (!cur) throw new HttpError(404, "Élève introuvable dans ce dossier.");
+    if (b.role !== undefined) {
+      const role = oneOf(b.role, PARTICIPANT_ROLES);
+      if (cur.role !== "cible" && role !== "cible") {
+        await checkIntimidateur(cur.eleve_id, role, id);
+        await q(`update participants set role = $2 where id = $1`, [id, role]);
+      }
+    }
     if (b.data !== undefined) await q(`update participants set data = $2 where id = $1`, [id, cipher(b.data)]);
+    if (b.eleve !== undefined && cur.eleve_id) await q(`update eleves set data = $2 where id = $1`, [cur.eleve_id, cipher(b.eleve)]);
     if (b.referent_id !== undefined) await q(`update participants set referent_id = $2 where id = $1`, [id, optUuid(b.referent_id)]);
-    if (b.role !== undefined) await q(`update participants set role = $2 where id = $1 and role <> 'cible'`, [id, oneOf(b.role, PARTICIPANT_ROLES)]);
     return { ok: true };
   },
 
@@ -415,6 +408,7 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
     requireUser(ctx);
     const id = uuid(ctx.body.id);
     const r = await q1<{ dossier_id: string }>(`delete from participants where id = $1 and role <> 'cible' returning dossier_id`, [id]);
+    await cleanupEleves();
     if (r) await audit(ctx, "retrait_participant", await dref(r.dossier_id));
     return { ok: true };
   },
@@ -531,6 +525,37 @@ const handlers: Record<string, (ctx: Ctx) => Promise<unknown>> = {
       await setSetting("retention_years", n);
     }
     await audit(ctx, "modification_parametres");
+    return { ok: true };
+  },
+
+  // ---------- Accès distant perdirNote ----------
+  async apiAccessGet(ctx) {
+    requireGestionnaire(ctx);
+    const r = await q1<{ value: { created_at: string; created_by: string; last_used: string | null } }>(
+      `select value - 'token_hash' - 'wrapped_key' as value from settings where key = 'api_access'`,
+    );
+    return { acces: r?.value ?? null };
+  },
+
+  async apiAccessSet(ctx) {
+    const u = requireGestionnaire(ctx);
+    const token = str(ctx.body.token, 100);
+    if (!/^[A-Za-z0-9_-]{40,}$/.test(token)) throw new HttpError(400, "Jeton invalide.");
+    await setSetting("api_access", {
+      token_hash: createHash("sha256").update(token).digest("hex"),
+      wrapped_key: cipher(ctx.body.wrapped_key),
+      created_at: new Date().toISOString(),
+      created_by: u.nom,
+      last_used: null,
+    });
+    await audit(ctx, "creation_acces_perdirnote");
+    return { ok: true };
+  },
+
+  async apiAccessRevoke(ctx) {
+    requireGestionnaire(ctx);
+    await q(`delete from settings where key = 'api_access'`);
+    await audit(ctx, "suppression_acces_perdirnote");
     return { ok: true };
   },
 

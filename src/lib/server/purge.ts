@@ -1,4 +1,5 @@
 import { q } from "./db";
+import { cleanupEleves } from "./ops";
 
 /** Supprime définitivement les dossiers dont la date de destruction est passée (sauf dossiers gelés). */
 export async function purgeExpired(by: string | null): Promise<number> {
@@ -11,6 +12,7 @@ export async function purgeExpired(by: string | null): Promise<number> {
       `${r.annee} n°${r.numero}`,
     ]);
   }
+  await cleanupEleves();
   // Nettoyage technique : sessions expirées et journal de plus d'un an.
   await q(`delete from sessions where expires_at < now()`);
   await q(`delete from audit where at < now() - interval '1 year'`);

@@ -5,13 +5,22 @@ import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { rpc } from "@/lib/client/api";
 import { frDate, nomComplet, useApp, useData, type Participant } from "@/lib/client/store";
-import { ClasseInput, DossierBadge, EntretienLine, Frise, Modal, UserSelect, archiveAFaire, dossierLabel } from "@/components/common";
+import { AutresDossiers, DossierBadge, EleveFields, EntretienLine, Frise, Modal, ROLE_STYLE, UserSelect, archiveAFaire, dossierLabel } from "@/components/common";
+import { typesFor } from "@/components/PlanifierModal";
 import PlanifierModal from "@/components/PlanifierModal";
-import { DOSSIER_STATUTS, PARTICIPANT_ROLES, type DossierData, type DossierStatut, type ParticipantRole } from "@/lib/types";
+import { DOSSIER_STATUTS, PARTICIPANT_ROLES, type DossierData, type DossierStatut, type EleveData, type ParticipantRole } from "@/lib/types";
 
 function ParticipantModal({ dossierId, p, onClose }: { dossierId: string; p?: Participant; onClose: () => void }) {
   const { enc, reload } = useApp();
-  const [f, setF] = useState({ nom: p?.d.nom ?? "", prenom: p?.d.prenom ?? "", classe: p?.d.classe ?? "" });
+  const data = useData();
+  const initial = p?.eleve_id ? data.eleves.find((e) => e.id === p.eleve_id)?.d : undefined;
+  const [el, setEl] = useState<EleveData>({
+    nom: p?.d.nom ?? "",
+    prenom: p?.d.prenom ?? "",
+    classe: p?.d.classe ?? "",
+    ine: initial?.ine ?? "",
+  });
+  const [eleveId, setEleveId] = useState<string | null>(p?.eleve_id ?? null);
   const [role, setRole] = useState<ParticipantRole>(p?.role ?? "intimidateur");
   const [referent, setReferent] = useState<string | null>(p?.referent_id ?? null);
   const [busy, setBusy] = useState(false);
@@ -23,10 +32,13 @@ function ParticipantModal({ dossierId, p, onClose }: { dossierId: string; p?: Pa
         onSubmit={(e) => {
           e.preventDefault();
           setBusy(true);
+          setErr(null);
           (async () => {
-            const data = await enc({ nom: f.nom.trim(), prenom: f.prenom.trim(), classe: f.classe.trim() });
-            if (p) await rpc("participantUpdate", { id: p.id, data, referent_id: referent, ...(p.role !== "cible" ? { role } : {}) });
-            else await rpc("participantCreate", { dossier_id: dossierId, role, referent_id: referent, data });
+            const ident = { nom: el.nom.trim(), prenom: el.prenom.trim(), classe: el.classe.trim() };
+            const dataC = await enc(ident);
+            const eleve = await enc({ ...ident, ine: el.ine?.trim() || undefined });
+            if (p) await rpc("participantUpdate", { id: p.id, data: dataC, eleve, referent_id: referent, ...(p.role !== "cible" ? { role } : {}) });
+            else await rpc("participantCreate", { dossier_id: dossierId, role, referent_id: referent, data: dataC, eleve_id: eleveId, eleve });
             await reload();
             onClose();
           })()
@@ -35,7 +47,7 @@ function ParticipantModal({ dossierId, p, onClose }: { dossierId: string; p?: Pa
         }}
       >
         {p?.role !== "cible" && (
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {PARTICIPANT_ROLES.filter((r) => r.value !== "cible").map((r) => (
               <button
                 type="button"
@@ -48,23 +60,20 @@ function ParticipantModal({ dossierId, p, onClose }: { dossierId: string; p?: Pa
             ))}
           </div>
         )}
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="label">Nom</label>
-            <input className="input" value={f.nom} onChange={(e) => setF({ ...f, nom: e.target.value })} required autoFocus />
-          </div>
-          <div>
-            <label className="label">Prénom</label>
-            <input className="input" value={f.prenom} onChange={(e) => setF({ ...f, prenom: e.target.value })} required />
-          </div>
-          <div>
-            <label className="label">Classe</label>
-            <ClasseInput value={f.classe} onChange={(v) => setF({ ...f, classe: v })} />
-          </div>
-          <div>
-            <label className="label">Référent</label>
-            <UserSelect value={referent} onChange={setReferent} />
-          </div>
+        <EleveFields
+          value={el}
+          onChange={setEl}
+          eleveId={eleveId}
+          locked={!!p}
+          role={role}
+          onPick={(id, d) => {
+            setEleveId(id);
+            if (d) setEl({ ...d, ine: d.ine ?? "" });
+          }}
+        />
+        <div>
+          <label className="label">Référent</label>
+          <UserSelect value={referent} onChange={setReferent} />
         </div>
         <div className="flex gap-2">
           <button className="btn-primary" disabled={busy}>Enregistrer</button>
@@ -204,7 +213,7 @@ export default function DossierPage() {
             return (
               <section key={p.id} className="card !p-4">
                 <div className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-                  <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${p.role === "cible" ? "bg-indigo-100 text-indigo-900" : p.role === "soutien" ? "bg-emerald-100 text-emerald-900" : "bg-rose-100 text-rose-900"}`}>
+                  <span className={`rounded-md px-2 py-0.5 text-xs font-semibold ${ROLE_STYLE[p.role]}`}>
                     {roleLabel(p.role)}
                   </span>
                   <span className="font-semibold">{nomComplet(p)}</span>
@@ -234,7 +243,12 @@ export default function DossierPage() {
                         Retirer
                       </button>
                     )}
-                    <button className="btn-primary !px-2.5 !py-1" onClick={() => setPlanifier(p.id)}>+ Entretien</button>
+                    {typesFor(p.role).length > 0 && (
+                      <button className="btn-primary !px-2.5 !py-1" onClick={() => setPlanifier(p.id)}>+ Entretien</button>
+                    )}
+                  </div>
+                  <div className="basis-full">
+                    <AutresDossiers p={p} />
                   </div>
                 </div>
                 <div className="grid gap-2">
@@ -244,7 +258,7 @@ export default function DossierPage() {
             );
           })}
           <button className="btn-secondary justify-self-start" onClick={() => setEditP("new")}>
-            + Ajouter un intimidateur présumé ou un élève soutien
+            + Ajouter un intimidateur présumé, un témoin ou un élève soutien
           </button>
         </div>
 

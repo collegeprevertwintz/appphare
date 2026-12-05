@@ -8,7 +8,7 @@ import { ENTRETIEN_TYPES, type EntretienType, type ParticipantRole } from "@/lib
 import { Modal, SalleInput, UserSelect } from "./common";
 
 export function typesFor(role: ParticipantRole): EntretienType[] {
-  return role === "cible" ? ["cible", "parents", "bilan"] : ["intimidateur"];
+  return role === "cible" ? ["cible", "parents", "bilan"] : role === "temoin" ? [] : ["intimidateur"];
 }
 
 export default function PlanifierModal({
@@ -25,7 +25,7 @@ export default function PlanifierModal({
   const { reload } = useApp();
   const data = useData();
   const router = useRouter();
-  const participants = data.participants.filter((p) => p.dossier_id === dossierId);
+  const participants = data.participants.filter((p) => p.dossier_id === dossierId && typesFor(p.role).length > 0);
   const [pid, setPid] = useState(participantId ?? participants[0]?.id ?? "");
   const p = participants.find((x) => x.id === pid);
   const types = p ? typesFor(p.role) : [];

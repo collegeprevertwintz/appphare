@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useMemo } from "react";
 import { frDate, nomComplet, useData, userNom, type Dossier, type Entretien, type Participant } from "@/lib/client/store";
 import { typeLabel } from "@/lib/fiches";
-import { DOSSIER_STATUTS, ENTRETIEN_STATUTS, type DossierStatut, type EntretienStatut } from "@/lib/types";
+import { DOSSIER_STATUTS, ENTRETIEN_STATUTS, type DossierStatut, type EleveData, type EntretienStatut, type ParticipantRole } from "@/lib/types";
 
 export const STATUT_STYLE: Record<EntretienStatut, string> = {
   a_faire: "bg-amber-50 text-amber-900 ring-amber-300",
@@ -219,5 +219,152 @@ export function SalleInput({ value, onChange }: { value: string; onChange: (v: s
         ))}
       </datalist>
     </>
+  );
+}
+
+// ---------- Registre des élèves ----------
+
+export const ROLE_COURT: Record<ParticipantRole, string> = {
+  cible: "cible",
+  intimidateur: "intimidateur",
+  temoin: "témoin",
+  soutien: "soutien",
+};
+export const ROLE_STYLE: Record<ParticipantRole, string> = {
+  cible: "bg-indigo-100 text-indigo-900",
+  intimidateur: "bg-rose-100 text-rose-900",
+  temoin: "bg-amber-100 text-amber-900",
+  soutien: "bg-emerald-100 text-emerald-900",
+};
+
+/** Participations d'un élève dans tous les dossiers. */
+export function useHistorique() {
+  const data = useData();
+  return useMemo(() => {
+    const parEleve = new Map<string, Participant[]>();
+    for (const p of data.participants) {
+      if (!p.eleve_id) continue;
+      const l = parEleve.get(p.eleve_id) ?? [];
+      l.push(p);
+      parEleve.set(p.eleve_id, l);
+    }
+    return parEleve;
+  }, [data]);
+}
+
+export function compteRoles(parts: Participant[]): string {
+  const n: Partial<Record<ParticipantRole, number>> = {};
+  for (const p of parts) n[p.role] = (n[p.role] ?? 0) + 1;
+  return (Object.keys(n) as ParticipantRole[]).map((r) => `${ROLE_COURT[r]} ×${n[r]}`).join(", ");
+}
+
+/** Autres dossiers où figure l'élève de ce participant. */
+export function AutresDossiers({ p }: { p: Participant }) {
+  const hist = useHistorique();
+  const idx = useIndex();
+  const autres = (p.eleve_id ? hist.get(p.eleve_id) ?? [] : []).filter((x) => x.id !== p.id);
+  if (!autres.length) return null;
+  return (
+    <span className="flex flex-wrap items-center gap-1 text-xs text-slate-600">
+      <span className="font-semibold text-orange-800">Déjà dans {autres.length} autre(s) dossier(s) :</span>
+      {autres.map((x) => (
+        <Link key={x.id} href={`/dossiers/${x.dossier_id}`} className={`rounded px-1.5 ${ROLE_STYLE[x.role]} hover:underline`}>
+          {ROLE_COURT[x.role]} · n°{idx.dossiers.get(x.dossier_id)?.numero} {idx.dossiers.get(x.dossier_id)?.annee.slice(2, 4)}
+        </Link>
+      ))}
+    </span>
+  );
+}
+
+/**
+ * Saisie de l'identité d'un élève avec reconnaissance des élèves déjà connus :
+ * en tapant le nom, les élèves du registre correspondants sont proposés.
+ */
+export function EleveFields({
+  value,
+  onChange,
+  eleveId,
+  onPick,
+  role,
+  locked = false,
+}: {
+  locked?: boolean;
+  value: EleveData;
+  onChange: (v: EleveData) => void;
+  eleveId: string | null;
+  onPick: (id: string | null, d?: EleveData) => void;
+  role?: ParticipantRole;
+}) {
+  const data = useData();
+  const hist = useHistorique();
+  const q = `${value.nom} ${value.prenom}`.trim().toLowerCase();
+  const ine = (value.ine ?? "").trim().toUpperCase();
+  const suggestions = eleveId
+    ? []
+    : data.eleves
+        .filter((e) => {
+          if (ine && e.d.ine && e.d.ine.toUpperCase() === ine) return true;
+          if (value.nom.trim().length < 2) return false;
+          const n = `${e.d.nom} ${e.d.prenom}`.toLowerCase();
+          return n.startsWith(value.nom.trim().toLowerCase()) && (!value.prenom.trim() || n.includes(value.prenom.trim().toLowerCase()) || q.length < 3);
+        })
+        .slice(0, 6);
+  const choisi = eleveId ? hist.get(eleveId) ?? [] : [];
+  const dejaIntimidateur = !locked && role === "intimidateur" && choisi.some((p) => p.role === "intimidateur");
+  return (
+    <div className="grid gap-3">
+      <div className="grid grid-cols-2 gap-3">
+        <div>
+          <label className="label">Nom</label>
+          <input className="input" value={value.nom} onChange={(e) => onChange({ ...value, nom: e.target.value })} required autoFocus />
+        </div>
+        <div>
+          <label className="label">Prénom</label>
+          <input className="input" value={value.prenom} onChange={(e) => onChange({ ...value, prenom: e.target.value })} required />
+        </div>
+        <div>
+          <label className="label">Classe</label>
+          <ClasseInput value={value.classe} onChange={(v) => onChange({ ...value, classe: v })} />
+        </div>
+        <div>
+          <label className="label">INE (facultatif)</label>
+          <input className="input font-mono" value={value.ine ?? ""} onChange={(e) => onChange({ ...value, ine: e.target.value })} placeholder="identifiant SIECLE" />
+        </div>
+      </div>
+      {suggestions.length > 0 && (
+        <div className="rounded-lg border border-orange-200 bg-orange-50 p-2 text-sm">
+          <p className="mb-1 font-semibold text-orange-900">Élève déjà connu ? Choisissez-le pour relier les dossiers :</p>
+          {suggestions.map((e) => (
+            <button
+              type="button"
+              key={e.id}
+              className="block w-full rounded px-2 py-1 text-left hover:bg-orange-100"
+              onClick={() => onPick(e.id, e.d)}
+            >
+              <b>
+                {e.d.nom.toUpperCase()} {e.d.prenom}
+              </b>{" "}
+              {e.d.classe} {e.d.ine ? <span className="font-mono text-xs text-slate-500">INE {e.d.ine}</span> : null}{" "}
+              <span className="text-xs text-slate-600">({compteRoles(hist.get(e.id) ?? []) || "aucun dossier"})</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {eleveId && (
+        <p className="rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+          Élève relié au registre : {compteRoles(choisi) || "aucun autre dossier"}.{" "}
+          {!locked && (
+            <button type="button" className="underline" onClick={() => onPick(null)}>
+              Ce n’est pas le même élève
+            </button>
+          )}
+        </p>
+      )}
+      {dejaIntimidateur && (
+        <p className="rounded-lg bg-red-50 px-3 py-2 text-sm font-semibold text-red-800">
+          Cet élève a déjà suivi un protocole pHARe comme intimidateur : il ne peut pas en suivre un second à ce titre.
+        </p>
+      )}
+    </div>
   );
 }

@@ -310,6 +310,7 @@ const NAV = [
   { href: "/", label: "Accueil" },
   { href: "/agenda", label: "Agenda" },
   { href: "/dossiers", label: "Dossiers" },
+  { href: "/eleves", label: "Élèves" },
 ];
 
 function Shell({ children }: { children: React.ReactNode }) {

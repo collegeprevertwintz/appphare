@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { rpc } from "@/lib/client/api";
-import { authHash, keyMaterialFor, storeKey } from "@/lib/client/crypto";
+import { authHash, keyMaterialFor, newApiAccess, storeKey } from "@/lib/client/crypto";
 import { frDate, nomComplet, useApp, useData } from "@/lib/client/store";
 import { dossierLabel, useIndex } from "@/components/common";
 
@@ -195,6 +195,86 @@ function MotsDePasse() {
   );
 }
 
+type ApiAccess = { created_at: string; created_by: string; last_used: string | null } | null;
+
+function AccesPerdirNote() {
+  const { key } = useApp();
+  const [acces, setAcces] = useState<ApiAccess | undefined>(undefined);
+  const [nouveau, setNouveau] = useState<{ url: string; cle: string } | null>(null);
+  const [msg, setMsg] = useState<string | null>(null);
+  const charger = () => void rpc<{ acces: ApiAccess }>("apiAccessGet").then((r) => setAcces(r.acces)).catch((x: Error) => setMsg(x.message));
+  useEffect(charger, []);
+  const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString("fr-FR") : "jamais");
+  const copier = (t: string) => void navigator.clipboard?.writeText(t).then(() => setMsg("Copié dans le presse-papiers."));
+  return (
+    <div className="grid max-w-3xl gap-4">
+      <p className="text-sm text-slate-600">
+        Permet à perdirNote de lire tous les dossiers, élèves, entretiens et fiches, et de créer un dossier pour lancer un protocole.
+        Le paramétrage des entretiens reste ici. Les données circulent chiffrées : perdirNote les déchiffre avec la clé de connexion,
+        qu’il est seul à détenir. Chaque accès est noté dans le journal d’audit.
+      </p>
+      {acces === undefined ? (
+        <p className="text-sm text-slate-500">Chargement…</p>
+      ) : acces ? (
+        <div className="card grid gap-1 !p-4 text-sm">
+          <p className="font-semibold text-emerald-800">Accès actif</p>
+          <p>Créé le {fmt(acces.created_at)} par {acces.created_by}</p>
+          <p>Dernière utilisation : {fmt(acces.last_used)}</p>
+        </div>
+      ) : (
+        <p className="card !p-4 text-sm text-slate-600">Aucun accès distant : perdirNote ne peut rien lire.</p>
+      )}
+      {nouveau && (
+        <div className="rounded-xl border-2 border-amber-400 bg-amber-50 p-4 text-sm">
+          <p className="mb-2 font-semibold text-amber-900">
+            À saisir maintenant dans perdirNote (paramètres de l’établissement). La clé ne sera plus jamais affichée.
+          </p>
+          <label className="label">Adresse du suivi pHARe</label>
+          <div className="mb-2 flex gap-2">
+            <input className="input font-mono" readOnly value={nouveau.url} aria-label="Adresse du suivi pHARe" />
+            <button className="btn-secondary" onClick={() => copier(nouveau.url)}>Copier</button>
+          </div>
+          <label className="label">Clé de connexion</label>
+          <div className="flex gap-2">
+            <input className="input font-mono text-xs" readOnly value={nouveau.cle} aria-label="Clé de connexion" />
+            <button className="btn-secondary" onClick={() => copier(nouveau.cle)}>Copier</button>
+          </div>
+          <p className="mt-2 text-xs text-amber-900">Ne l’envoyez pas par e-mail : elle donne accès à toutes les données.</p>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          className="btn-primary"
+          onClick={async () => {
+            if (acces && !confirm("Remplacer l’accès actuel ? L’ancienne clé de connexion cessera de fonctionner.")) return;
+            const a = await newApiAccess(key!);
+            await rpc("apiAccessSet", { token: a.token, wrapped_key: a.wrapped_key });
+            setNouveau({ url: window.location.origin, cle: a.connexion });
+            setMsg(null);
+            charger();
+          }}
+        >
+          {acces ? "Renouveler la clé de connexion" : "Créer l’accès perdirNote"}
+        </button>
+        {acces && (
+          <button
+            className="btn-danger"
+            onClick={async () => {
+              if (!confirm("Couper l’accès de perdirNote ?")) return;
+              await rpc("apiAccessRevoke");
+              setNouveau(null);
+              charger();
+            }}
+          >
+            Couper l’accès
+          </button>
+        )}
+        {msg && <span className="text-sm text-slate-600">{msg}</span>}
+      </div>
+    </div>
+  );
+}
+
 function Parametres() {
   const { reload } = useApp();
   const data = useData();
@@ -356,6 +436,7 @@ const TABS = [
   { id: "motsdepasse", label: "Mots de passe" },
   { id: "parametres", label: "Paramètres" },
   { id: "conservation", label: "Conservation" },
+  { id: "perdirnote", label: "Accès perdirNote" },
   { id: "journal", label: "Journal d’audit" },
 ] as const;
 
@@ -381,6 +462,7 @@ export default function Admin() {
       {tab === "motsdepasse" && <MotsDePasse />}
       {tab === "parametres" && <Parametres />}
       {tab === "conservation" && <Conservation />}
+      {tab === "perdirnote" && <AccesPerdirNote />}
       {tab === "journal" && <Journal />}
     </div>
   );

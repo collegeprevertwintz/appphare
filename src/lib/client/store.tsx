@@ -7,6 +7,8 @@ import type {
   Bootstrap,
   DossierData,
   DossierRow,
+  EleveData,
+  EleveRow,
   EntretienRow,
   FicheData,
   Me,
@@ -19,6 +21,7 @@ import type {
 export type Dossier = DossierRow & { d: DossierData };
 export type Participant = ParticipantRow & { d: ParticipantData };
 export type Entretien = EntretienRow & { f: FicheData };
+export type Eleve = EleveRow & { d: EleveData };
 
 type Data = {
   users: UserPublic[];
@@ -26,6 +29,7 @@ type Data = {
   dossiers: Dossier[];
   participants: Participant[];
   entretiens: Entretien[];
+  eleves: Eleve[];
 };
 
 type Ctx = {
@@ -96,7 +100,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLoading(true);
     try {
       const b = await rpc<Bootstrap>("bootstrap");
-      const [dossiers, participants, entretiens] = await Promise.all([
+      const [dossiers, participants, entretiens, eleves] = await Promise.all([
         Promise.all(b.dossiers.map(async (r) => ({ ...r, d: await decryptJson<DossierData>(key, r.data, {}) }))),
         Promise.all(
           b.participants.map(async (r) => ({
@@ -105,8 +109,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           })),
         ),
         Promise.all(b.entretiens.map(async (r) => ({ ...r, f: await decryptJson<FicheData>(key, r.fiche, {}) }))),
+        Promise.all(
+          (b.eleves ?? []).map(async (r) => ({
+            ...r,
+            d: await decryptJson<EleveData>(key, r.data, { nom: "(illisible)", prenom: "", classe: "" }),
+          })),
+        ),
       ]);
-      setData({ users: b.users, settings: b.settings, dossiers, participants, entretiens });
+      setData({ users: b.users, settings: b.settings, dossiers, participants, entretiens, eleves });
       setError(null);
     } catch (e) {
       const err = e as { status?: number; message: string };

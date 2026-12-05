@@ -46,6 +46,16 @@ conservation limitée à 6 ans après clôture.
    mot de passe commun des personnels.
    Les tables sont créées automatiquement au premier accès.
 
+## Connexion avec perdirNote
+
+Gestion → **Accès perdirNote** crée une clé de connexion (jeton + clé de déchiffrement) qui permet à perdirNote de lire
+toutes les données et de créer un dossier. Accès révocable, journalisé. Fiche technique : [`docs/perdirnote/`](docs/perdirnote/README.md).
+
+## Élèves
+
+Un élève peut figurer dans plusieurs dossiers (cible, intimidateur, témoin, soutien) : à la saisie, les élèves déjà connus
+sont proposés. La page **Élèves** montre les fréquences. Un élève qui a été intimidateur ne peut pas l’être dans un second protocole.
+
 ## Remettre la base à zéro
 
 Vercel → **Storage** → la base Neon → **Open in Neon** → **SQL Editor**, puis exécuter :

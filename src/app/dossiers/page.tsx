@@ -5,13 +5,15 @@ import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { rpc } from "@/lib/client/api";
 import { frDate, nomComplet, todayIso, useApp, useData, userNom } from "@/lib/client/store";
-import { ClasseInput, DossierBadge, Frise, Modal, UserSelect, archiveAFaire, useIndex } from "@/components/common";
-import { DOSSIER_STATUTS, type DossierStatut } from "@/lib/types";
+import { DossierBadge, EleveFields, Frise, Modal, UserSelect, archiveAFaire, useIndex } from "@/components/common";
+import { DOSSIER_STATUTS, type DossierStatut, type EleveData } from "@/lib/types";
 
 function NouveauDossier({ onClose }: { onClose: () => void }) {
   const { enc, reload, me } = useApp();
   const router = useRouter();
-  const [f, setF] = useState({ nom: "", prenom: "", classe: "", origine: "" });
+  const [el, setEl] = useState<EleveData>({ nom: "", prenom: "", classe: "", ine: "" });
+  const [eleveId, setEleveId] = useState<string | null>(null);
+  const [origine, setOrigine] = useState("");
   const [referent, setReferent] = useState<string | null>(me?.user?.id ?? null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -23,9 +25,12 @@ function NouveauDossier({ onClose }: { onClose: () => void }) {
           e.preventDefault();
           setBusy(true);
           (async () => {
+            const ident = { nom: el.nom.trim(), prenom: el.prenom.trim(), classe: el.classe.trim() };
             const r = await rpc<{ id: string }>("dossierCreate", {
-              data: await enc({ origine: f.origine }),
-              cible: await enc({ nom: f.nom.trim(), prenom: f.prenom.trim(), classe: f.classe.trim() }),
+              data: await enc({ origine }),
+              cible: await enc(ident),
+              eleve_id: eleveId,
+              eleve: await enc({ ...ident, ine: el.ine?.trim() || undefined }),
               referent_id: referent,
             });
             await reload();
@@ -36,27 +41,23 @@ function NouveauDossier({ onClose }: { onClose: () => void }) {
         }}
       >
         <p className="text-sm text-slate-600">Élève cible</p>
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <label className="label">Nom</label>
-            <input className="input" value={f.nom} onChange={(e) => setF({ ...f, nom: e.target.value })} required autoFocus />
-          </div>
-          <div>
-            <label className="label">Prénom</label>
-            <input className="input" value={f.prenom} onChange={(e) => setF({ ...f, prenom: e.target.value })} required />
-          </div>
-          <div>
-            <label className="label">Classe</label>
-            <ClasseInput value={f.classe} onChange={(v) => setF({ ...f, classe: v })} />
-          </div>
-          <div>
-            <label className="label">Référent cible</label>
-            <UserSelect value={referent} onChange={setReferent} />
-          </div>
+        <EleveFields
+          value={el}
+          onChange={setEl}
+          eleveId={eleveId}
+          role="cible"
+          onPick={(id, d) => {
+            setEleveId(id);
+            if (d) setEl({ ...d, ine: d.ine ?? "" });
+          }}
+        />
+        <div>
+          <label className="label">Référent cible</label>
+          <UserSelect value={referent} onChange={setReferent} />
         </div>
         <div>
           <label className="label">Origine du signalement (facultatif)</label>
-          <input className="input" value={f.origine} onChange={(e) => setF({ ...f, origine: e.target.value })} placeholder="ex. parents, enseignant, élève…" />
+          <input className="input" value={origine} onChange={(e) => setOrigine(e.target.value)} placeholder="ex. parents, enseignant, élève…" />
         </div>
         <div className="flex gap-2">
           <button className="btn-primary" disabled={busy}>Créer le dossier</button>

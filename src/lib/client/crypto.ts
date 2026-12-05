@@ -108,6 +108,23 @@ export async function openTeamKey(password: string, kdf_salt: string, wrapped_ke
   }
 }
 
+// ---------- Accès distant perdirNote ----------
+
+const b64url = (bytes: Uint8Array) => b64(bytes).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+/**
+ * Crée un accès distant : un jeton (authentification) et une clé secrète (32 octets, clé AES-GCM brute)
+ * qui chiffre la clé d'équipe. Le serveur ne reçoit que le jeton et la clé d'équipe chiffrée.
+ * La « clé de connexion » donnée à perdirNote est `jeton.cléSecrète`.
+ */
+export async function newApiAccess(teamKey: CryptoKey) {
+  const token = b64url(crypto.getRandomValues(new Uint8Array(32)));
+  const secretBytes = crypto.getRandomValues(new Uint8Array(32));
+  const secret = b64url(secretBytes);
+  const kek = await crypto.subtle.importKey("raw", secretBytes, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+  return { token, secret, connexion: `${token}.${secret}`, wrapped_key: await wrapTeamKey(teamKey, kek) };
+}
+
 // La clé est gardée le temps de l'onglet (sessionStorage), effacée à la fermeture ou au verrouillage.
 export async function storeKey(key: CryptoKey) {
   const raw = await crypto.subtle.exportKey("raw", key);

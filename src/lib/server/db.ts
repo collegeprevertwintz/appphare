@@ -102,6 +102,22 @@ alter table users alter column email drop not null;
 alter table dossiers add column if not exists archived_at timestamptz;
 alter table dossiers add column if not exists archived_by text;
 alter table users alter column pass_hash drop not null;
+-- Registre des élèves : un même élève peut apparaître dans plusieurs dossiers (identité chiffrée).
+create table if not exists eleves (
+  id uuid primary key default gen_random_uuid(),
+  data text not null,
+  created_at timestamptz not null default now()
+);
+alter table participants add column if not exists eleve_id uuid references eleves(id) on delete set null;
+create index if not exists participants_eleve_idx on participants(eleve_id);
+do $$
+declare r record; nid uuid;
+begin
+  for r in select id, data from participants where eleve_id is null loop
+    insert into eleves (data) values (r.data) returning id into nid;
+    update participants set eleve_id = nid where id = r.id;
+  end loop;
+end $$;
 create table if not exists audit (
   id bigserial primary key,
   at timestamptz not null default now(),
